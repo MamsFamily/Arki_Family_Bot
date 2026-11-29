@@ -57,11 +57,12 @@
       </div>
     </details>
 
-    <details class="nav-group" <%= ['/welcome','/welcome/phrases','/birthdays','/votes','/rewards','/message','/giveaways'].includes(path) ? 'open' : '' %>>
+    <details class="nav-group" <%= ['/welcome','/welcome/phrases','/avent','/birthdays','/votes','/rewards','/message','/giveaways'].includes(path) ? 'open' : '' %>>
       <summary>👥 <span>Communauté</span></summary>
       <div class="nav-group-links">
         <a href="/welcome" class="nav-link <%= path === '/welcome' ? 'active' : '' %>">Arrivées et départs</a>
         <a href="/welcome/phrases" class="nav-link <%= path === '/welcome/phrases' ? 'active' : '' %>">Phrases d'accueil</a>
+        <a href="/avent" class="nav-link <%= path === '/avent' ? 'active' : '' %>" <%= path === '/avent' ? 'aria-current="page"' : '' %>>Calendrier de l’Avent</a>
         <a href="/birthdays" class="nav-link <%= path === '/birthdays' ? 'active' : '' %>">Anniversaires</a>
         <a href="/votes" class="nav-link <%= path === '/votes' ? 'active' : '' %>">Votes · Classement</a>
         <a href="/rewards" class="nav-link <%= path === '/rewards' ? 'active' : '' %>">Votes · Récompenses</a>

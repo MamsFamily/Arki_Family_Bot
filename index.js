@@ -841,6 +841,7 @@ client.once('clientReady', async () => {
 
   // Initialiser les crons anniversaires
   birthdayManager.initBirthdayCron(client);
+  await require('./advent/runtime').initRuntime(client).catch(error => console.error('[Avent] Initialisation impossible :', error.message));
 
   await lockdown.loadState().catch(e => console.error('[Lockdown] loadState error:', e.message));
 
@@ -1322,6 +1323,7 @@ client.on('interactionCreate', async interaction => runVoteRewardBatch(async () 
   if (await destroyWildDinosHandler.handle(interaction)) return;
   if (await starterPackHandler.handle(interaction)) return;
   if (await roleButtonHandler.handle(interaction)) return;
+  if (await require('./advent/runtime').handleInteraction(interaction)) return;
 
   // ── Shop interactions (buttons + select menus) ──
   if (interaction.isButton() || interaction.isStringSelectMenu()) {

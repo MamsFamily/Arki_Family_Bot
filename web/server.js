@@ -98,7 +98,7 @@ function createWebServer(discordClient) {
 
   function isApiRequest(req) {
     return req.path.startsWith('/api/') || req.path.startsWith('/legion/api/') ||
-      req.path.startsWith('/starter-pack/api/') ||
+      req.path.startsWith('/starter-pack/api/') || req.path.startsWith('/avent/api/') ||
       req.headers['content-type'] === 'application/json' || req.xhr;
   }
 
@@ -325,6 +325,8 @@ function createWebServer(discordClient) {
     res.locals.plainEmoji = plainEmoji;
     next();
   });
+
+  app.use('/avent', require('../advent/routes').createAdventRouter({ requireAdmin }));
 
   app.get('/starter-pack', requireAdmin, async (req, res) => {
     try {

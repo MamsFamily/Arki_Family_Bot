@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calendrier de l’Avent — Arki Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/advent.css">
+</head>
+<body>
+  <div class="layout">
+    <%- include('sidebar') %>
+    <main class="main-content av">
+      <header class="av-hero">
+        <div class="av-hero-text">
+          <span class="av-kicker">Communauté · Décembre</span>
+          <h1>Calendrier de l’Avent</h1>
+          <p>Vingt-quatre cases, vingt-quatre vrais cadeaux pour la famille. Une case non ouverte le jour même est perdue pour de bon ; les rôles temporaires expirent à minuit, heure de Paris.</p>
+        </div>
+        <div class="av-hero-meta" aria-live="polite">
+          <span id="av-server-date" class="av-chip">Date serveur…</span>
+          <span id="av-revision" class="av-chip">Révision …</span>
+          <span id="av-dirty" class="av-chip av-chip-warn" hidden>Non enregistré</span>
+        </div>
+      </header>
+
+      <div id="av-alert" class="av-alert" role="alert" <%= initialError ? '' : 'hidden' %>><strong>Erreur</strong><span id="av-alert-text"><%= initialError || '' %></span><button type="button" id="av-retry" class="av-btn">Réessayer</button></div>
+
+      <div id="av-loading" class="av-skeleton" aria-busy="true">
+        <div class="sk sk-bar"></div><div class="sk-grid"><% for (let i = 0; i < 24; i++) { %><div class="sk sk-cell"></div><% } %></div>
+      </div>
+
+      <div id="av-app" hidden>
+        <section class="av-panel av-general" aria-labelledby="av-general-title">
+          <h2 id="av-general-title">Réglages généraux</h2>
+          <div class="av-fields">
+            <label class="av-switch"><input type="checkbox" id="av-enabled"><span>Calendrier actif</span></label>
+            <label>Année<input type="number" id="av-year" min="2026" max="2200" step="1"></label>
+            <label>Serveur Discord (guild)<input type="text" id="av-guild" inputmode="numeric" maxlength="25"></label>
+            <label>Salon de publication
+              <select id="av-channel"></select>
+              <input type="text" id="av-channel-manual" inputmode="numeric" maxlength="25" placeholder="ID du salon" hidden>
+            </label>
+            <label class="av-wide">Titre<input type="text" id="av-title" maxlength="120"></label>
+            <label class="av-wide">Message d’accompagnement<textarea id="av-message" rows="3" maxlength="1500"></textarea></label>
+          </div>
+          <p id="av-catalog-note" class="av-note" hidden></p>
+        </section>
+
+        <div class="av-workbench">
+          <section class="av-panel av-board" aria-labelledby="av-board-title">
+            <div class="av-panel-head"><h2 id="av-board-title">Les 24 cases</h2><span class="av-legend"><i class="lg ok"></i>prête <i class="lg empty"></i>vide <i class="lg past"></i>passée</span></div>
+            <div id="av-grid" class="av-grid" role="tablist" aria-label="Jours de décembre"></div>
+          </section>
+
+          <section class="av-panel av-editor" id="av-editor" role="tabpanel" aria-labelledby="av-day-title">
+            <div class="av-panel-head">
+              <h2 id="av-day-title">Jour 1</h2>
+              <div class="av-seg" role="radiogroup" aria-label="Mode de distribution">
+                <label><input type="radio" name="av-mode" value="common"><span>Commun</span></label>
+                <label><input type="radio" name="av-mode" value="random"><span>Aléatoire</span></label>
+              </div>
+            </div>
+            <p id="av-mode-help" class="av-note"></p>
+            <div id="av-rewards" class="av-rewards"></div>
+            <div class="av-row-actions">
+              <button type="button" id="av-add-reward" class="av-btn">Ajouter une récompense</button>
+              <button type="button" id="av-simulate" class="av-btn">Simuler un tirage</button>
+            </div>
+            <div id="av-sim" class="av-sim" aria-live="polite" hidden></div>
+          </section>
+        </div>
+
+        <div class="av-lower">
+          <section class="av-panel" aria-labelledby="av-preview-title">
+            <div class="av-panel-head"><h2 id="av-preview-title">Aperçu de l’image</h2><span class="av-note-inline">Configuration enregistrée uniquement</span></div>
+            <div class="av-preview-frame"><img id="av-preview" alt="Aperçu du calendrier pour le jour sélectionné"><span id="av-preview-msg" class="av-preview-msg">Chargement…</span></div>
+            <div class="av-row-actions"><button type="button" id="av-preview-refresh" class="av-btn">Rafraîchir l’aperçu</button></div>
+          </section>
+
+          <section class="av-panel" aria-labelledby="av-bg-title">
+            <div class="av-panel-head"><h2 id="av-bg-title">Fond du calendrier</h2></div>
+            <div class="av-bg-frame"><img id="av-bg" alt="Fond actuel"><span id="av-bg-msg" class="av-preview-msg">Aucune photo envoyée — l’image par défaut est utilisée.</span></div>
+            <div class="av-row-actions">
+              <label class="av-btn av-file">Choisir une photo (PNG/JPEG, 5 Mo)<input type="file" id="av-bg-file" accept="image/png,image/jpeg"></label>
+              <button type="button" id="av-bg-remove" class="av-btn av-danger">Retirer la photo</button>
+            </div>
+            <p id="av-bg-feedback" class="av-feedback" role="status"></p>
+          </section>
+
+          <section class="av-panel" aria-labelledby="av-pub-title">
+            <div class="av-panel-head"><h2 id="av-pub-title">Publication Discord</h2></div>
+            <dl id="av-pub" class="av-pub"></dl>
+            <p class="av-note">Demander la publication la met en file d’attente pour le bot Railway. Le statut ci-dessus est relu toutes les 20 secondes : seul « publié » confirme le message.</p>
+            <div class="av-row-actions"><button type="button" id="av-publish" class="av-btn av-primary">Publier / mettre à jour</button></div>
+            <p id="av-pub-feedback" class="av-feedback" role="status"></p>
+          </section>
+        </div>
+
+        <section class="av-panel" aria-labelledby="av-claims-title">
+          <div class="av-panel-head"><h2 id="av-claims-title">Historique des ouvertures</h2>
+            <label class="av-filter">Jour <select id="av-claims-day"><option value="">Tous</option></select></label></div>
+          <div class="av-table-wrap"><table class="av-table"><thead><tr><th>Date</th><th>Jour</th><th>Joueur</th><th>Récompense</th><th>Statut</th></tr></thead><tbody id="av-claims"></tbody></table></div>
+        </section>
+
+        <div class="av-savebar">
+          <p id="av-save-feedback" class="av-feedback" role="status" aria-live="polite"></p>
+          <button type="button" id="av-reload" class="av-btn">Recharger</button>
+          <button type="button" id="av-save" class="av-btn av-primary">Enregistrer</button>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/js/advent.js" defer></script>
+</body>
+</html>

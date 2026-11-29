@@ -163,4 +163,4 @@ function createRoleButtonHandler(deps = {}) {
   return { handle };
 }
 
-module.exports = { createRoleButtonHandler, assertSafeRole, protectedRoles };
+module.exports = { createRoleButtonHandler, assertSafeRole, protectedRoles, SENSITIVE_PERMISSIONS };
