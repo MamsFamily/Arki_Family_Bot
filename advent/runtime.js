@@ -1,10 +1,9 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, EmbedBuilder } = require('discord.js');
-const { createHash } = require('node:crypto');
 const { Repository } = require('./repository');
 const { createAdventService } = require('./service');
 const { createDiscordAdapter } = require('./discord');
 const { renderCalendar, CALENDAR_STYLE } = require('./image');
-const { parisDate } = require('./model');
+const { createCalendarPublisher } = require('./publication');
 const inventory = require('../inventoryManager');
 const cron = require('node-cron');
 
@@ -26,26 +25,11 @@ function serviceFor(client) {
   return service;
 }
 
-async function updatePublicMessage(client) {
-  try { await repository.withLock('publication', async repo => {
-    const config = await repo.config();
-    const pub = await repo.publication();
-    if (!pub.messageId && pub.status !== 'queued') return;
-    if (!pub.messageId && pub.status === 'sending') return;
-    const today = parisDate();
-    const signature = createHash('sha256').update(JSON.stringify({
-      revision: config.revision, imageRevision: pub.imageRevision, date: today, style: CALENDAR_STYLE,
-    })).digest('hex');
-    if (pub.signature === signature && pub.status !== 'queued') return;
-    if (!config.guildId || !config.channelId) throw new Error('Serveur et salon du calendrier manquants.');
-    const channel = await client.channels.fetch(config.channelId);
-    if (!channel || channel.guildId !== config.guildId || !channel.isSendable()) throw new Error('Salon Discord du calendrier inaccessible.');
-    // Refuse to silently create a second calendar when its destination changed.
-    if (pub.messageId && (pub.channelId !== config.channelId || pub.guildId !== config.guildId)) {
-      throw new Error('Le message existant est dans un autre salon ou serveur. Conserve sa destination pour le mettre à jour.');
-    }
+const updatePublicMessage = createCalendarPublisher({
+  repository, styleVersion: CALENDAR_STYLE,
+  async createBody(config, today, instant) {
     const active = config.enabled && today.year === config.year && today.month === 12 && today.day <= 24;
-    const image = await renderCalendar(config);
+    const image = await renderCalendar(config, instant);
     const embed = new EmbedBuilder().setTitle(config.title).setDescription(config.message || 'Ouvre la case du jour.')
       .setImage('attachment://calendrier-avent.png').setColor(0xb99551)
       .setFooter({ text: 'Une ouverture par joueur et par jour • Heure de Paris • Aucun rattrapage' });
@@ -53,31 +37,12 @@ async function updatePublicMessage(client) {
       new ButtonBuilder().setCustomId(`advent:open:${config.year}`).setLabel('Ouvrir la case du jour')
         .setStyle(ButtonStyle.Success).setDisabled(!active),
     );
-    const body = {
+    return {
       embeds: [embed], components: [row], files: [new AttachmentBuilder(image, { name: 'calendrier-avent.png' })],
       allowedMentions: { parse: [] },
     };
-    let message;
-    if (pub.messageId) {
-      message = await channel.messages.fetch(pub.messageId);
-      await message.edit({ ...body, attachments: [] });
-    } else {
-      // A persisted sending state prevents blind duplicate sends after a crash.
-      await repo.updatePublication({ status: 'sending', updatedAt: new Date().toISOString() });
-      message = await channel.send(body);
-    }
-    await repo.updatePublication({
-      messageId: message.id, channelId: config.channelId, guildId: config.guildId,
-      signature, status: 'published', error: null, updatedAt: new Date().toISOString(),
-    });
-  }); } catch (error) {
-    if (error.status !== 409) await repository.updatePublication({
-      status: 'error', error: error.code ? `Discord : ${error.code}` : error.message,
-      updatedAt: new Date().toISOString(),
-    });
-    throw error;
-  }
-}
+  },
+});
 
 async function tick(client) {
   if (ticking) return;

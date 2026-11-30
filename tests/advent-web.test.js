@@ -85,6 +85,7 @@ async function web(t, auth = true) {
   const requests = [], catalog = { items: [], packs: [], roles: [], channels: [], guildId: '' };
   const repo = {
     init: async () => {},
+    withLock: async (_key, fn) => fn(repo),
     config: async () => config, history: async () => [], publication: async () => ({}),
     updatePublication: async patch => requests.push(patch),
     background: async () => { throw new Error('Retired background must never be read'); },
@@ -138,4 +139,24 @@ test('publication is only queued, not reported as delivered; missing destination
   assert.equal((await response.json()).status, 'queued');
   assert.equal(app.requests.length, 1);
   assert.equal(app.requests[0].status, 'queued');
+});
+
+test('Dashboard cannot requeue an unconfirmed send, even with a second click', async t => {
+  const app = await web(t);
+  app.config.guildId = '1200000000000000001'; app.config.channelId = '1200000000000000002';
+  app.repo.publication = async () => ({ status: 'sending', messageId: null });
+  for (let click = 0; click < 2; click++) {
+    const response = await fetch(app.base + '/api/publish', { method: 'POST' });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /sans confirmation/);
+  }
+  assert.equal(app.requests.length, 0);
+});
+
+test('Dashboard keeps the current publication unchanged if the worker holds its lock', async t => {
+  const app = await web(t);
+  app.repo.withLock = async () => { throw Object.assign(new Error('Opération en cours'), { status: 409 }); };
+  const response = await fetch(app.base + '/api/publish', { method: 'POST' });
+  assert.equal(response.status, 409);
+  assert.equal(app.requests.length, 0);
 });

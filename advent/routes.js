@@ -7,6 +7,7 @@ const pgStore = require('../pgStore');
 const { protectedRoles, SENSITIVE_PERMISSIONS } = require('../roleButtonCommand');
 const { validateConfig, chooseReward, parisDate } = require('./model');
 const { renderCalendar } = require('./image');
+const { queueCalendarPublication } = require('./publication');
 
 async function catalog() {
   const [items, packs] = await Promise.all([
@@ -90,11 +91,7 @@ function createAdventRouter({ requireAdmin, repository = defaultRepository, cata
     res.json({ ok: true, reward: chooseReward(config.days[day - 1]) });
   }));
   router.post('/api/publish', route(async (req, res) => {
-    const config = await repository.config();
-    if (!config.guildId || !config.channelId) throw new Error('Sauvegarde le serveur et le salon avant de publier.');
-    const pub = await repository.publication();
-    if (pub.status === 'sending' && !pub.messageId) throw new Error('Une publication a été engagée sans confirmation. Vérifie les journaux du bot avant de republier pour éviter un doublon.');
-    await repository.updatePublication({ status: 'queued', error: null, requestedAt: new Date().toISOString() });
+    await queueCalendarPublication(repository);
     res.json({ ok: true, status: 'queued' });
   }));
   return router;
