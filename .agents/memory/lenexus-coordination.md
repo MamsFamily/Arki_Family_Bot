@@ -34,8 +34,10 @@ du site et de son API.
 que le bot, puis a donné son accord pour l'intégration et la mise en service de la liaison.
 
 **How to apply:** les restrictions initiales de préparation en branches seules
-ne sont plus en vigueur. Conserver le périmètre lecture seule et les données
-existantes ; ne pas remplacer le bot ou partager ses secrets Discord entre produits.
+ne sont plus en vigueur. Conserver la consultation générale en lecture seule et les données
+existantes ; la demande ultérieure d’ouverture du calendrier depuis le Nexus autorise
+uniquement cette écriture partagée avec Discord. Ne pas remplacer le bot ou partager
+ses secrets Discord entre produits.
 
 Le site existant appartient au projet Replit distinct « ArkiFamily-LeNexus ».
 Une fusion dans le dépôt du bot Python et son déploiement Railway ne mettent

@@ -1,0 +1,589 @@
+diff --git a/artifacts/api-server/src/lib/advent-bridge.ts b/artifacts/api-server/src/lib/advent-bridge.ts
+new file mode 100644
+--- /dev/null
++++ b/artifacts/api-server/src/lib/advent-bridge.ts
+@@ -0,0 +1,112 @@
++import { HttpError } from "./tribe-store";
++
++type RecordValue = Record<string, unknown>;
++const record = (value: unknown): value is RecordValue => !!value && typeof value === "object" && !Array.isArray(value);
++const dayNumber = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 24;
++const invalid = () => new HttpError(503, "La réponse du calendrier Arki est invalide.");
++
++async function request(path: string, guild: string, actor?: string, input?: { year: number; day: number }) {
++  const base = process.env.ARKI_BRIDGE_URL;
++  const token = process.env.ARKI_BRIDGE_TOKEN;
++  if (!base || !token || token.length < 32) throw new HttpError(503, "La liaison du calendrier Arki n’est pas configurée.");
++  let origin: URL;
++  try { origin = new URL(base); } catch { throw new HttpError(503, "Adresse de la liaison Arki invalide."); }
++  if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== "/") {
++    throw new HttpError(503, "La liaison du calendrier doit utiliser une origine HTTPS sans chemin.");
++  }
++  let response: Response;
++  try {
++    response = await fetch(new URL(`/api/nexus/v1/advent/${path}`, origin), {
++      method: input ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(15000),
++      headers: {
++        Authorization: `Bearer ${token}`, "X-Arki-Guild-Id": guild,
++        ...(actor ? { "X-Arki-Actor-Id": actor } : {}),
++        ...(input ? { "Content-Type": "application/json" } : {}),
++      },
++      ...(input ? { body: JSON.stringify(input) } : {}),
++    });
++  } catch {
++    throw new HttpError(503, input
++      ? "La confirmation de l’ouverture n’a pas été reçue. Actualisez le calendrier avant de réessayer : aucun double cadeau ne sera distribué."
++      : "Le calendrier Arki est momentanément indisponible.");
++  }
++  if (!response.ok) {
++    const status = [400, 403, 409, 429].includes(response.status) ? response.status : 503;
++    const messages: Record<number, string> = {
++      400: "Cette case ne peut pas être ouverte maintenant. Seule la case du jour peut être ouverte, du 1er au 24 décembre.",
++      403: "L’ouverture est réservée aux joueurs membres du serveur Discord Arki.",
++      409: "Le calendrier est occupé, le cadeau est en préparation ou la journée a changé. Actualisez avant de réessayer.",
++      429: "Trop de demandes. Patientez une minute avant de réessayer.",
++      503: "Le calendrier Arki est momentanément indisponible.",
++    };
++    throw new HttpError(status, messages[status]);
++  }
++  return response;
++}
++
++function envelope(value: unknown, guild: string, actor?: string) {
++  if (!record(value) || value.schemaVersion !== 1 || value.guildId !== guild ||
++      typeof value.fetchedAt !== "string" || !Number.isFinite(Date.parse(value.fetchedAt)) ||
++      (actor && value.discordUserId !== actor)) throw invalid();
++  return value;
++}
++
++function claim(value: unknown) {
++  if (!record(value) || !dayNumber(value.day) || !["pending", "delivered"].includes(String(value.status)) ||
++      !record(value.reward) || typeof value.reward.label !== "string" ||
++      !Array.isArray(value.reward.credits) || !Array.isArray(value.reward.roles)) throw invalid();
++  const credits = value.reward.credits.map(item => {
++    if (!record(item) || typeof item.itemTypeId !== "string" || !Number.isSafeInteger(item.quantity) || Number(item.quantity) < 1) throw invalid();
++    return { itemTypeId: item.itemTypeId, quantity: Number(item.quantity) };
++  });
++  const roles = value.reward.roles.map(id => {
++    if (typeof id !== "string" || !/^\d{17,20}$/.test(id)) throw invalid();
++    return id;
++  });
++  return { day: value.day, status: value.status as "pending" | "delivered", reward: { label: value.reward.label, credits, roles } };
++}
++
++export async function readAdvent(guild: string, actor?: string) {
++  const response = await request(actor ? "me" : "public", guild, actor);
++  let raw: unknown;
++  try { raw = await response.json(); } catch { throw invalid(); }
++  const data = envelope(raw, guild, actor);
++  if (!Number.isInteger(data.year) || typeof data.title !== "string" || typeof data.enabled !== "boolean" ||
++      typeof data.canOpenToday !== "boolean" || typeof data.imageVersion !== "string" ||
++      !record(data.today) || !Number.isInteger(data.today.year) || !Number.isInteger(data.today.month) ||
++      !Number.isInteger(data.today.day) || !Array.isArray(data.days) || data.days.length !== 24) throw invalid();
++  const days = data.days.map(value => {
++    if (!record(value) || !dayNumber(value.day) || !["past", "today", "future"].includes(String(value.state))) throw invalid();
++    return { day: value.day, state: value.state as "past" | "today" | "future" };
++  });
++  if (new Set(days.map(day => day.day)).size !== 24) throw invalid();
++  if (actor && !Array.isArray(data.claims)) throw invalid();
++  return {
++    schemaVersion: 1, guildId: guild, fetchedAt: data.fetchedAt,
++    year: Number(data.year), title: data.title, enabled: data.enabled, canOpenToday: data.canOpenToday,
++    imageVersion: data.imageVersion,
++    today: { year: Number(data.today.year), month: Number(data.today.month), day: Number(data.today.day) },
++    days,
++    ...(actor ? { discordUserId: actor, claims: (data.claims as unknown[]).map(claim) } : {}),
++  };
++}
++
++export async function openAdvent(guild: string, actor: string, input: { year: number; day: number }) {
++  const response = await request("open", guild, actor, input);
++  let raw: unknown;
++  try { raw = await response.json(); } catch { throw invalid(); }
++  const data = envelope(raw, guild, actor);
++  if (typeof data.alreadyClaimed !== "boolean") throw invalid();
++  return {
++    schemaVersion: 1, guildId: guild, discordUserId: actor, fetchedAt: data.fetchedAt,
++    alreadyClaimed: data.alreadyClaimed, claim: claim(data.claim),
++  };
++}
++
++export async function adventImage(guild: string) {
++  const response = await request("image", guild);
++  if (!response.headers.get("content-type")?.startsWith("image/png") || Number(response.headers.get("content-length")) > 5 * 1024 * 1024) throw invalid();
++  const data = Buffer.from(await response.arrayBuffer());
++  if (data.length > 5 * 1024 * 1024 || !data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw invalid();
++  return data;
++}
+diff --git a/artifacts/api-server/src/routes/advent.ts b/artifacts/api-server/src/routes/advent.ts
+new file mode 100644
+--- /dev/null
++++ b/artifacts/api-server/src/routes/advent.ts
+@@ -0,0 +1,31 @@
++import { Router } from "express";
++import { requireIdentity, checkWrite } from "../lib/discord-auth";
++import { HttpError, targetGuild } from "../lib/tribe-store";
++import { readAdvent, openAdvent, adventImage } from "../lib/advent-bridge";
++
++const router = Router();
++function guild() {
++  const id = targetGuild();
++  if (!id) throw new HttpError(503, "Le serveur Discord du calendrier n’est pas configuré.");
++  return id;
++}
++router.use("/advent", (_req, res, next) => {
++  res.set("Cache-Control", "private, no-store");
++  res.set("X-Content-Type-Options", "nosniff");
++  next();
++});
++router.get("/advent", async (_req, res) => res.json(await readAdvent(guild())));
++router.get("/advent/image", async (_req, res) => res.type("png").send(await adventImage(guild())));
++router.get("/advent/me", async (req, res) => {
++  const user = requireIdentity(req);
++  res.json(await readAdvent(guild(), user.id));
++});
++router.post("/advent/open", async (req, res) => {
++  const user = checkWrite(req);
++  if (req.get("Sec-Fetch-Site") === "cross-site") throw new HttpError(403, "Requête externe refusée.");
++  const { year, day } = req.body || {};
++  if (!Number.isInteger(year) || !Number.isInteger(day) || day < 1 || day > 24) throw new HttpError(400, "Année ou jour du calendrier invalide.");
++  // The subject is NEVER accepted from form data or query parameters.
++  res.json(await openAdvent(guild(), user.id, { year, day }));
++});
++export default router;
+diff --git a/artifacts/api-server/tests/advent.test.ts b/artifacts/api-server/tests/advent.test.ts
+new file mode 100644
+--- /dev/null
++++ b/artifacts/api-server/tests/advent.test.ts
+@@ -0,0 +1,113 @@
++import test, { after, before } from "node:test";
++import assert from "node:assert/strict";
++import { createHmac } from "node:crypto";
++import type { Server } from "node:http";
++import express from "express";
++import adventRouter from "../src/routes/advent";
++import { HttpError } from "../src/lib/tribe-store";
++
++const GUILD = "1156256997403000874", ACTOR = "1200000000000000001", OTHER = "1200000000000000009";
++const token = "fixture-calendar-bridge-token-not-a-real-secret";
++const nativeFetch = globalThis.fetch;
++const calls: { url: string; init?: RequestInit }[] = [];
++let failure = 0, wrongActor = false, wrongGuild = false, server: Server, base: string;
++const reward = { label: "Cadeau test", credits: [{ itemTypeId: "diamants", quantity: 20 }], roles: [] };
++function envelope() {
++  return { schemaVersion: 1, guildId: wrongGuild ? OTHER : GUILD, fetchedAt: "2026-12-01T12:00:00Z" };
++}
++function cookie() {
++  const data = Buffer.from(JSON.stringify({ id: ACTOR, name: "Test", avatar: "", csrf: "fixture-csrf", expires: Date.now() + 3600000 })).toString("base64url");
++  return `arki_session=${data}.${createHmac("sha256", "isolated-test-fixture-not-a-real-secret").update(data).digest("base64url")}`;
++}
++before(async () => {
++  // Test process only: never contact a real Discord server or database.
++  process.env.ARKI_BRIDGE_URL = "https://calendar-fixture.invalid";
++  process.env.ARKI_BRIDGE_TOKEN = token;
++  globalThis.fetch = async (url, init) => {
++    const path = String(url); calls.push({ url: path, init });
++    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
++    if (failure) return new Response(JSON.stringify({ error: "private upstream details" }), { status: failure });
++    if (path.endsWith("/image")) return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), { headers: { "content-type": "image/png" } });
++    const personal = path.endsWith("/me") || path.endsWith("/open");
++    const data = path.endsWith("/open") ? {
++      ...envelope(), discordUserId: wrongActor ? OTHER : ACTOR, alreadyClaimed: false, claim: { day: 1, status: "pending", reward },
++    } : {
++      ...envelope(), title: "Noël Arki", year: 2026, enabled: true, canOpenToday: true,
++      imageVersion: "fixture", today: { year: 2026, month: 12, day: 1 },
++      days: Array.from({ length: 24 }, (_, i) => ({ day: i + 1, state: i === 0 ? "today" : "future" })),
++      ...(personal ? { discordUserId: wrongActor ? OTHER : ACTOR, claims: [{ day: 1, status: "pending", reward }] } : {}),
++    };
++    return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
++  };
++  const app = express();
++  app.use(express.json()); app.use(adventRouter);
++  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) =>
++    res.status(error instanceof HttpError ? error.status : 503).json({ error: error instanceof Error ? error.message : "Erreur" }));
++  server = await new Promise<Server>(resolve => { const value = app.listen(0, "127.0.0.1", () => resolve(value)); });
++  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
++});
++after(async () => {
++  globalThis.fetch = nativeFetch;
++  server?.closeAllConnections();
++  if (server) await new Promise<void>(resolve => server.close(() => resolve()));
++});
++function request(path: string, init: RequestInit = {}, authenticated = true) {
++  return nativeFetch(base + path, {
++    ...init, headers: { ...(authenticated ? { Cookie: cookie() } : {}), ...init.headers },
++  });
++}
++const opening = () => ({ method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": "fixture-csrf" },
++  body: JSON.stringify({ year: 2026, day: 1, userId: OTHER, guildId: OTHER }) });
++
++test("public homepage reads calendar and image without a session but receives no private claims", async () => {
++  const response = await request("/advent", {}, false);
++  assert.equal(response.status, 200);
++  const data = await response.json();
++  assert.equal(data.days.length, 24); assert.equal(data.claims, undefined);
++  assert.equal(response.headers.get("cache-control"), "private, no-store");
++  assert.equal((await request("/advent/image", {}, false)).headers.get("content-type"), "image/png");
++});
++test("personal reads and opening require a session and same-origin CSRF protection", async () => {
++  assert.equal((await request("/advent/me", {}, false)).status, 401);
++  assert.equal((await request("/advent/open", opening(), false)).status, 401);
++  const noCsrf = opening(); delete (noCsrf.headers as Record<string, string>)["X-CSRF-Token"];
++  assert.equal((await request("/advent/open", noCsrf)).status, 403);
++  const foreign = opening();
++  assert.equal((await request("/advent/open", { ...foreign, headers: { ...foreign.headers, Origin: "https://foreign.invalid" } })).status, 403);
++  assert.equal((await request("/advent/open", { ...foreign, headers: { ...foreign.headers, "Sec-Fetch-Site": "cross-site" } })).status, 403);
++});
++test("Nexus derives the opening identity from the signed session and forwards no forged subject", async () => {
++  const response = await request(`/advent/open?userId=${OTHER}`, opening());
++  assert.equal(response.status, 200);
++  assert.equal((await response.json()).discordUserId, ACTOR);
++  const sent = calls.at(-1)!;
++  assert.equal(new Headers(sent.init?.headers).get("X-Arki-Actor-Id"), ACTOR);
++  assert.equal(new Headers(sent.init?.headers).get("X-Arki-Guild-Id"), GUILD);
++  assert.deepEqual(JSON.parse(String(sent.init?.body)), { year: 2026, day: 1 });
++  assert.equal(sent.init?.method, "POST");
++});
++test("private responses for another actor or guild fail closed without exposing credentials", async () => {
++  wrongActor = true;
++  assert.equal((await request("/advent/me")).status, 503);
++  assert.equal((await request("/advent/open", opening())).status, 503);
++  wrongActor = false; wrongGuild = true;
++  assert.equal((await request("/advent")).status, 503);
++  wrongGuild = false;
++});
++test("upstream failures and conflict responses remain explicit, without leaking upstream details", async () => {
++  for (const status of [409, 429, 500]) {
++    failure = status;
++    const response = await request("/advent/open", opening());
++    assert.equal(response.status, status === 500 ? 503 : status);
++    const body = await response.text();
++    assert.doesNotMatch(body, /private upstream|fixture-calendar-bridge-token|Bearer/);
++  }
++  failure = 0;
++});
++test("invalid calendar days never reach the upstream opening endpoint", async () => {
++  const previous = calls.length;
++  const init = opening();
++  const response = await request("/advent/open", { ...init, body: JSON.stringify({ year: 2026, day: 25 }) });
++  assert.equal(response.status, 400);
++  assert.equal(calls.length, previous);
++});
+diff --git a/artifacts/arki-tribes/src/lib/advent.ts b/artifacts/arki-tribes/src/lib/advent.ts
+new file mode 100644
+--- /dev/null
++++ b/artifacts/arki-tribes/src/lib/advent.ts
+@@ -0,0 +1,62 @@
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++
++export type AdventClaim = {
++  day: number; status: "pending" | "delivered";
++  reward: { label: string; credits: { itemTypeId: string; quantity: number }[]; roles: string[] };
++};
++export type AdventState = {
++  schemaVersion: number; guildId: string; fetchedAt: string;
++  year: number; title: string; enabled: boolean; canOpenToday: boolean; imageVersion: string;
++  today: { year: number; month: number; day: number };
++  days: { day: number; state: "past" | "today" | "future" }[];
++  discordUserId?: string; claims?: AdventClaim[];
++};
++export type AdventOpening = {
++  alreadyClaimed: boolean; claim: AdventClaim; discordUserId: string; guildId: string;
++};
++export const adventImageUrl = (version: string) =>
++  `${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/advent/image?v=${encodeURIComponent(version)}`;
++
++async function request<T>(path: string, init?: RequestInit): Promise<T> {
++  let response: Response;
++  try {
++    response = await fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/advent${path}`, {
++      ...init, credentials: "same-origin", cache: "no-store",
++    });
++  } catch {
++    throw new Error("Connexion interrompue. Actualisez le calendrier pour vérifier si l’ouverture a été enregistrée.");
++  }
++  if (!response.ok) {
++    let message = "Le calendrier est momentanément indisponible.";
++    try { const data = await response.json(); if (typeof data.error === "string") message = data.error; } catch { /* Keep explicit generic error. */ }
++    throw new Error(message);
++  }
++  return response.json();
++}
++
++export function useAdventState(userId?: string) {
++  return useQuery({
++    queryKey: ["advent", userId || "public"],
++    queryFn: () => request<AdventState>(userId ? "/me" : ""),
++    staleTime: 0, retry: false, refetchInterval: 15000, refetchOnWindowFocus: "always",
++  });
++}
++
++export function useOpenAdvent(userId: string | undefined, csrfToken: string | undefined) {
++  const client = useQueryClient();
++  return useMutation({
++    mutationFn: async (input: { year: number; day: number }) => {
++      if (!userId || !csrfToken) throw new Error("Connectez-vous avec Discord avant d’ouvrir votre case.");
++      return request<AdventOpening>("/open", {
++        method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
++        body: JSON.stringify(input),
++      });
++    },
++    retry: false,
++    onSettled: () => {
++      // Also refresh after a lost response: the opening may already be saved.
++      void client.invalidateQueries({ queryKey: ["advent"] });
++      void client.invalidateQueries({ queryKey: ["arki", "account", userId] });
++    },
++  });
++}
+diff --git a/artifacts/arki-tribes/src/components/advent-calendar.tsx b/artifacts/arki-tribes/src/components/advent-calendar.tsx
+new file mode 100644
+--- /dev/null
++++ b/artifacts/arki-tribes/src/components/advent-calendar.tsx
+@@ -0,0 +1,150 @@
++import { useState } from "react";
++import { Link } from "wouter";
++import { Gift, RefreshCw, Clock, Check, X } from "lucide-react";
++import { useViewedSession } from "@/lib/owner-view";
++import { adventImageUrl, useAdventState, useOpenAdvent, type AdventClaim, type AdventState } from "@/lib/advent";
++import "./advent-calendar.css";
++
++const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
++
++function RewardDetail({ claim }: { claim: AdventClaim }) {
++  const { reward } = claim;
++  return (
++    <div className="adv-reward">
++      <p className="adv-reward-label">{reward.label}</p>
++      {(reward.credits.length > 0 || reward.roles.length > 0) && (
++        <ul className="adv-reward-list">
++          {reward.credits.map((c) => <li key={c.itemTypeId}>{c.quantity} × {c.itemTypeId}</li>)}
++          {reward.roles.map((r) => <li key={r}>Rôle : {r}</li>)}
++        </ul>
++      )}
++      <p className={`adv-status adv-${claim.status}`} role="status">
++        {claim.status === "delivered" ? <><Check className="h-4 w-4" aria-hidden="true" /> Cadeau distribué</> :
++          <><Clock className="h-4 w-4" aria-hidden="true" /> Ouverture enregistrée. Livraison par le bot en cours (jusqu’à 30 secondes environ), inutile de recliquer.</>}
++      </p>
++    </div>
++  );
++}
++
++function seasonMessage(d: AdventState): string | null {
++  if (!d.enabled) return "Le calendrier est fermé pour le moment.";
++  const { year, month, day } = d.today;
++  if (year < d.year || (year === d.year && month < 12)) return "Le calendrier n’est pas encore ouvert : rendez-vous le 1er décembre.";
++  if (year > d.year || day > 24) return "Le calendrier est terminé pour cette année. Merci d’avoir partagé ces fêtes avec la famille.";
++  if (!d.canOpenToday) return "La case du jour ne peut pas être ouverte pour le moment.";
++  return null;
++}
++
++function TodayPanel({ data, userId, csrf, refresh }: { data: AdventState; userId?: string; csrf?: string; refresh: () => void }) {
++  const open = useOpenAdvent(userId, csrf);
++  const inSeason = data.today.month === 12 && data.today.year === data.year && data.today.day <= 24;
++  const today = data.today.day;
++  const current = inSeason ? data.claims?.find((c) => c.day === today) : undefined;
++  const result = open.data && open.data.claim.day === today ? open.data : undefined;
++  const shown = current ?? result?.claim;
++  const closed = seasonMessage(data);
++  const disabled = open.isPending || !!shown || !userId || !csrf || !!closed;
++
++  return (
++    <div className="adv-today">
++      <p className="eyebrow">{inSeason ? `Case du ${today} ${MONTHS[11]}` : `Aujourd’hui, ${data.today.day} ${MONTHS[data.today.month - 1]}`}</p>
++      {closed && !shown && <p className="adv-note">{closed}</p>}
++      {shown ? (
++        <>
++          <h3 className="adv-h3">{result?.alreadyClaimed ? "Case déjà ouverte" : "Votre cadeau du jour"}</h3>
++          {result?.alreadyClaimed && <p className="adv-note">Vous aviez déjà ouvert cette case, sur le site ou sur Discord. Un seul cadeau par jour.</p>}
++          {current && !result && <p className="adv-note">Cette case a déjà été ouverte sur le site ou sur Discord. Un seul cadeau par jour.</p>}
++          <RewardDetail claim={shown} />
++        </>
++      ) : !userId ? (
++        <p className="adv-note">Connectez-vous avec Discord pour ouvrir votre case. <Link href="/connexion" className="underline text-[#ffd27a]" data-testid="link-advent-login">Se connecter</Link></p>
++      ) : !closed && (
++        <p className="adv-note">Une case par jour, sur le site ou sur Discord. Pas de rattrapage des jours passés.</p>
++      )}
++      {!shown && (
++        <button type="button" className="adv-btn" disabled={disabled} aria-busy={open.isPending}
++          onClick={() => open.mutate({ year: data.year, day: today })} data-testid="button-advent-open">
++          <Gift className="h-4 w-4" aria-hidden="true" />{open.isPending ? "Ouverture…" : `Ouvrir la case ${inSeason ? today : ""}`}
++        </button>
++      )}
++      {open.isError && (
++        <div className="adv-error" role="alert">
++          <p>{open.error.message} Actualisez pour vérifier l’état réel de votre case.</p>
++          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { open.reset(); refresh(); }}>
++            <RefreshCw className="h-4 w-4" aria-hidden="true" /> Actualiser
++          </button>
++        </div>
++      )}
++    </div>
++  );
++}
++
++export function AdventCalendar() {
++  const s = useViewedSession();
++  const userId = s.data?.user?.id;
++  const csrf = s.data?.csrfToken;
++  const q = useAdventState(userId);
++  const [imgFail, setImgFail] = useState(false);
++  const [imgTry, setImgTry] = useState(0);
++  const d = q.data;
++
++  return (
++    <section className="adv" aria-labelledby="advent-title" data-testid="section-advent">
++      <div className="adv-head">
++        <p className="eyebrow">Noël dans la famille</p>
++        <h2 id="advent-title" className="adv-title">{d?.title ?? "Le calendrier de l’Avent Arki"}</h2>
++      </div>
++      {q.isLoading ? (
++        <div className="adv-grid" aria-busy="true"><div className="adv-skel adv-frame" /><div className="adv-skel h-56" /></div>
++      ) : q.isError || !d ? (
++        <div className="adv-error" role="alert">
++          <p>{q.error?.message ?? "Calendrier indisponible."}</p>
++          <button type="button" className="btn btn-ghost btn-sm" onClick={() => q.refetch()} disabled={q.isFetching}>
++            <RefreshCw className="h-4 w-4" aria-hidden="true" /> Réessayer
++          </button>
++        </div>
++      ) : (
++        <div className="adv-grid">
++          <figure className="adv-frame">
++            {imgFail ? (
++              <div className="adv-imgfail" role="alert">
++                <p>L’illustration du calendrier n’a pas pu être chargée.</p>
++                <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setImgFail(false); setImgTry((n) => n + 1); }}>
++                  <RefreshCw className="h-4 w-4" aria-hidden="true" /> Recharger l’image
++                </button>
++              </div>
++            ) : (
++              <img key={`${d.imageVersion}-${imgTry}`} src={adventImageUrl(d.imageVersion)} onError={() => setImgFail(true)}
++                alt={`Calendrier de l’Avent Arki Family illustré : 24 cases numérotées sur un décor de Noël tropical enneigé. ${d.days.filter((x) => x.state !== "future").length} case(s) déjà révélée(s), aujourd’hui le ${d.today.day} ${MONTHS[d.today.month - 1]}.`}
++                className="adv-img" data-testid="img-advent" />
++            )}
++          </figure>
++          <div className="grid gap-4 content-start">
++            <TodayPanel key={`${d.year}:${d.today.year}-${d.today.month}-${d.today.day}:${userId || "guest"}`} data={d} userId={userId} csrf={csrf} refresh={() => { void q.refetch(); }} />
++            {userId && d.days.some((x) => x.state === "past") && (
++              <div className="adv-past">
++                <h3 className="adv-h4">Vos cases précédentes</h3>
++                <ul className="adv-days">
++                  {d.days.filter((x) => x.state === "past").map((x) => {
++                    const c = d.claims?.find((cl) => cl.day === x.day);
++                    const st = c ? c.status : "lost";
++                    const label = st === "delivered" ? "livré" : st === "pending" ? "livraison en cours" : "non ouverte, perdue";
++                    return (
++                      <li key={x.day} className={`adv-day adv-${st}`} title={c?.reward.label}>
++                        <span className="adv-num">{String(x.day).padStart(2, "0")}</span>
++                        {st === "delivered" ? <Check className="h-3 w-3" aria-hidden="true" /> : st === "pending" ? <Clock className="h-3 w-3" aria-hidden="true" /> : <X className="h-3 w-3" aria-hidden="true" />}
++                        <span className="sr-only">Case {x.day} : {label}{c ? `, ${c.reward.label}` : ""}</span>
++                      </li>
++                    );
++                  })}
++                </ul>
++                <p className="text-xs text-[#d9c9a8] mt-2">Livré · en cours · perdue (aucun rattrapage)</p>
++              </div>
++            )}
++            {q.isFetching && <p className="sr-only" role="status">Mise à jour du calendrier…</p>}
++          </div>
++        </div>
++      )}
++    </section>
++  );
++}
+diff --git a/artifacts/arki-tribes/src/components/advent-calendar.css b/artifacts/arki-tribes/src/components/advent-calendar.css
+new file mode 100644
+--- /dev/null
++++ b/artifacts/arki-tribes/src/components/advent-calendar.css
+@@ -0,0 +1,30 @@
++.adv{position:relative;border-radius:22px;padding:clamp(1rem,3vw,2rem);border:1px solid rgba(230,184,92,.35);background:radial-gradient(40rem 20rem at 85% 0%,rgba(123,28,52,.45),transparent),radial-gradient(30rem 20rem at 0% 100%,rgba(18,84,72,.4),transparent),rgba(14,18,38,.9);box-shadow:0 20px 60px rgba(2,5,12,.45)}
++.adv-head{margin-bottom:1.25rem}
++.adv .eyebrow{color:#ffd27a}
++.adv-title{font-size:clamp(1.5rem,4vw,2.4rem);color:#ffe7b0;margin-top:.3rem;text-shadow:0 0 24px rgba(255,190,90,.25)}
++.adv-grid{display:grid;gap:1.5rem}
++@media(min-width:1024px){.adv-grid{grid-template-columns:1.6fr 1fr}}
++.adv-frame{border-radius:16px;overflow:hidden;border:1px solid rgba(230,184,92,.45);aspect-ratio:4/3;background:#1a1430;margin:0}
++.adv-img{width:100%;height:100%;object-fit:cover;display:block;animation:rise .6s both}
++.adv-imgfail,.adv-error{display:grid;gap:.75rem;justify-items:start;padding:1.25rem;color:#ffd0c4}
++.adv-imgfail{height:100%;place-content:center;justify-items:center;text-align:center}
++.adv-error{border:1px solid rgba(240,120,100,.45);border-radius:12px;background:rgba(123,28,52,.25)}
++.adv-skel{border-radius:16px;background:linear-gradient(100deg,rgba(255,231,176,.05) 30%,rgba(255,231,176,.12) 50%,rgba(255,231,176,.05) 70%);background-size:200% 100%;animation:adv-shim 1.4s linear infinite}
++@keyframes adv-shim{to{background-position:-200% 0}}
++.adv-today,.adv-past{border-radius:16px;padding:1.25rem;border:1px solid rgba(230,184,92,.3);background:rgba(20,16,40,.7);display:grid;gap:.75rem}
++.adv-h3{font-size:1.3rem;color:#ffe7b0}
++.adv-h4{font-size:.95rem;color:#ffe7b0}
++.adv-note{font-size:.9rem;color:#e8dcc4}
++.adv-btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.85rem 1.4rem;border-radius:999px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:.82rem;color:#2a0c14;background:linear-gradient(110deg,#ffd27a,#f0a64a);border:1px solid #ffe7b0;transition:transform .2s,box-shadow .2s;justify-self:start}
++.adv-btn:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 28px rgba(255,190,90,.35)}
++.adv-btn:disabled{opacity:.45;cursor:not-allowed}
++.adv-reward{display:grid;gap:.5rem;padding:1rem;border-radius:12px;background:linear-gradient(135deg,rgba(123,28,52,.55),rgba(18,84,72,.45));border:1px solid rgba(255,210,122,.5);animation:rise .5s both}
++.adv-reward-label{font-family:var(--app-font-serif);font-size:1.15rem;color:#fff1d0}
++.adv-reward-list{font-size:.85rem;color:#e8dcc4;list-style:disc;padding-left:1.2rem}
++.adv-status{display:flex;gap:.4rem;align-items:flex-start;font-size:.82rem}
++.adv-status.adv-delivered{color:#8ee8b8}.adv-status.adv-pending{color:#ffd27a}
++.adv-days{display:flex;flex-wrap:wrap;gap:.4rem}
++.adv-day{display:inline-flex;align-items:center;gap:.25rem;padding:.3rem .55rem;border-radius:8px;font-family:var(--app-font-mono);font-size:.78rem;border:1px solid}
++.adv-day.adv-delivered{border-color:rgba(142,232,184,.5);color:#8ee8b8;background:rgba(18,84,72,.35)}
++.adv-day.adv-pending{border-color:rgba(255,210,122,.55);color:#ffd27a;background:rgba(120,80,20,.3)}
++.adv-day.adv-lost{border-color:rgba(200,160,170,.25);color:#a898a4;text-decoration:line-through}
+diff --git a/artifacts/api-server/src/routes/tribes.ts b/artifacts/api-server/src/routes/tribes.ts
+--- a/artifacts/api-server/src/routes/tribes.ts
++++ b/artifacts/api-server/src/routes/tribes.ts
+@@ -25,6 +25,7 @@
+ import guidesRouter from "./guides";
+ import shopRouter from "./shop";
+ import arkiRouter from "./arki";
++import adventRouter from "./advent";
+ 
+ const router = Router();
+ router.use((req, _res, next) => {
+@@ -43,6 +44,7 @@
+ router.use(guidesRouter);
+ router.use(shopRouter);
+ router.use(arkiRouter);
++router.use(adventRouter);
+ const now = () => new Date().toISOString();
+ const text = (value:unknown) => String(value || "").trim();
+ function id(req:Request) {
+diff --git a/artifacts/arki-tribes/src/pages/home.tsx b/artifacts/arki-tribes/src/pages/home.tsx
+--- a/artifacts/arki-tribes/src/pages/home.tsx
++++ b/artifacts/arki-tribes/src/pages/home.tsx
+@@ -6,6 +6,7 @@
+ import { DemoTag, MapCard, Reveal, SectionHead, StatCard } from "@/components/nexus";
+ import { BRAND, CLUSTER_SETTINGS, IMG } from "@/data/nexus";
+ import { errMsg, useSeo } from "@/lib/helpers";
++import { AdventCalendar } from "@/components/advent-calendar";
+ 
+ export default function Home() {
+   useSeo("Arki Family - portail des joueurs", "Le portail de la communauté ARK francophone : tribus, maps, mods, événements et espace joueur.");
+@@ -51,6 +52,7 @@
+           </Reveal>
+         </section>
+         <DevNotice />
++        <AdventCalendar />
+ 
+         <section>
+           <Reveal>
+diff --git a/artifacts/api-server/test.mjs b/artifacts/api-server/test.mjs
+--- a/artifacts/api-server/test.mjs
++++ b/artifacts/api-server/test.mjs
+@@ -5,8 +5,9 @@
+ 
+ const out = path.resolve(import.meta.dirname, "node_modules/.cache/tribes-test.mjs");
+ const guideOut = path.resolve(import.meta.dirname, "node_modules/.cache/guides-test.mjs");
++const adventOut = path.resolve(import.meta.dirname, "node_modules/.cache/advent-test.mjs");
+ mkdirSync(path.dirname(out), { recursive: true });
+-for (const [entry,outfile] of [["tests/tribes.test.ts",out],["tests/guides.test.ts",guideOut]]) {
++for (const [entry,outfile] of [["tests/tribes.test.ts",out],["tests/guides.test.ts",guideOut],["tests/advent.test.ts",adventOut]]) {
+   await build({
+     entryPoints: [path.resolve(import.meta.dirname,entry)],
+     outfile, bundle: true, platform: "node", format: "esm",
+@@ -14,7 +15,7 @@
+     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+   });
+ }
+-const result = spawnSync(process.execPath, ["--test", ...process.argv.slice(2), out,guideOut], {
++const result = spawnSync(process.execPath, ["--test", ...process.argv.slice(2), out,guideOut,adventOut], {
+   stdio: "inherit",
+   env: {
+     ...process.env, NODE_ENV: "production", PUBLIC_ORIGIN: "http://127.0.0.1",

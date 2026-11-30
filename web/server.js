@@ -44,7 +44,8 @@ const adminQuizManager    = require('../adminQuizManager');
 
 function createWebServer(discordClient) {
   const app = express();
-  // Private, read-only server-to-server bridge; no dashboard session or database writes.
+  // Private server-to-server bridge. General data is read-only; the Advent
+  // opening is the sole narrow write and shares the bot's claim registry.
   app.use('/api/nexus/v1', require('../nexus-bridge/router').createBridgeRouter());
 
   // Init PostgreSQL si disponible (partagé avec Railway)

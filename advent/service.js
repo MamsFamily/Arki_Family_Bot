@@ -58,20 +58,26 @@ function createAdventService({ repository, inventory, discord, now = () => new D
     }
   }
 
-  async function open({ year, guildId, userId }) {
+  async function claimOpening({ year, guildId, userId, expectedDay }, reserveOnly) {
     if (!DISCORD_ID.test(guildId || '') || !DISCORD_ID.test(userId || '')) throw new Error('Compte ou serveur Discord invalide.');
     return repository.withLock('config', async repo => {
       const config = await repo.config();
       const today = assertToday(config, year, now());
+      if (expectedDay !== undefined && expectedDay !== today.day) throw new Error('La journée a changé. Recharge le calendrier avant de l’ouvrir.');
       if (config.guildId !== guildId) throw new Error('Ce calendrier appartient à un autre serveur.');
       let claim = await repo.findClaim(year, today.day, guildId, userId);
+      const existed = !!claim;
       if (!claim) {
         const reward = chooseReward(config.days[today.day - 1], rng);
         claim = await repo.insertClaim({
           id: randomUUID(), year, day: today.day, guild_id: guildId, user_id: userId, reward,
         });
       }
-      return deliver(repo, claim);
+      // Website requests reserve the SAME claim as Discord. Only the bot's
+      // delivery worker (or the real Discord button) performs delivery.
+      if (reserveOnly) return { claim, alreadyClaimed: existed };
+      const result = await deliver(repo, claim);
+      return { ...result, alreadyClaimed: existed || result.alreadyClaimed };
     });
   }
 
@@ -90,7 +96,11 @@ function createAdventService({ repository, inventory, discord, now = () => new D
       }
     });
   }
-  return { open, resume };
+  return {
+    open: args => claimOpening(args, false),
+    reserve: args => claimOpening(args, true),
+    resume,
+  };
 }
 
 module.exports = { createAdventService };

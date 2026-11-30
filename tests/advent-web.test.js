@@ -6,29 +6,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createCanvas, loadImage } = require('canvas');
 const { defaultConfig } = require('../advent/model');
-const { renderCalendar, normalizeBackground, calendarOrder } = require('../advent/image');
+const { renderCalendar } = require('../advent/image');
 const { APPROVED_ORDER } = require('../advent/artwork');
 const { createAdventRouter } = require('../advent/routes');
 
-test('festive doors are shuffled once per edition with every number appearing exactly once', () => {
-  const order = calendarOrder(2026);
+test('approved shuffled doors have every number exactly once in the fixed illustration order', () => {
+  const order = APPROVED_ORDER;
   const ordered = Array.from({ length: 24 }, (_, i) => i + 1);
   assert.deepEqual([...order].sort((a, b) => a - b), ordered);
   assert.notDeepEqual(order, ordered);
-  assert.deepEqual(order, calendarOrder(2026));
-  assert.notDeepEqual(order, calendarOrder(2027));
-  assert.deepEqual(order, APPROVED_ORDER);
+  assert.ok(Object.isFrozen(order));
 });
 
 test('approved illustration retains its scenery as the gold highlight moves through all 24 dates', async () => {
   const config = defaultConfig(new Date('2026-11-30T12:00:00Z'));
   const base = createCanvas(1024, 768);
   const ctx = base.getContext('2d');
-  ctx.drawImage(await loadImage(await renderCalendar(config, null, new Date('2026-11-30T12:00:00Z'))), 0, 0);
+  ctx.drawImage(await loadImage(await renderCalendar(config, new Date('2026-11-30T12:00:00Z'))), 0, 0);
   const backgroundPixel = ctx.getImageData(100, 100, 1, 1).data;
   const previous = Buffer.from(ctx.getImageData(0, 0, 1024, 768).data);
   for (let day = 1; day <= 24; day++) {
-    ctx.drawImage(await loadImage(await renderCalendar(config, null, new Date(Date.UTC(2026, 11, day, 12)))), 0, 0);
+    ctx.drawImage(await loadImage(await renderCalendar(config, new Date(Date.UTC(2026, 11, day, 12)))), 0, 0);
     assert.deepEqual(ctx.getImageData(100, 100, 1, 1).data, backgroundPixel, `Scenery changed on day ${day}`);
     const index = APPROVED_ORDER.indexOf(day);
     const x = [130, 261, 390, 518, 647, 774][index % 6];
@@ -42,34 +40,30 @@ test('approved illustration retains its scenery as the gold highlight moves thro
 test('custom title and edition still update the approved illustration', async () => {
   const config = defaultConfig(new Date('2026-11-30T12:00:00Z'));
   const date = new Date('2026-11-30T12:00:00Z');
-  const original = await renderCalendar(config, null, date);
-  assert.notDeepEqual(await renderCalendar({ ...config, title: 'Noël sur Arki' }, null, date), original);
-  assert.notDeepEqual(await renderCalendar({ ...config, year: 2027 }, null, date), original);
+  const original = await renderCalendar(config, date);
+  assert.notDeepEqual(await renderCalendar({ ...config, title: 'Noël sur Arki' }, date), original);
+  assert.notDeepEqual(await renderCalendar({ ...config, year: 2027 }, date), original);
 });
 
 test('calendar renders 24-case images for before, during and after Advent without a photo', async () => {
   const config = defaultConfig(new Date('2026-11-01T00:00:00Z'));
-  const before = await renderCalendar(config, null, new Date('2026-11-01T12:00:00Z'));
-  const active = await renderCalendar(config, null, new Date('2026-12-12T12:00:00Z'));
-  const ended = await renderCalendar(config, null, new Date('2026-12-25T12:00:00Z'));
+  const before = await renderCalendar(config, new Date('2026-11-01T12:00:00Z'));
+  const active = await renderCalendar(config, new Date('2026-12-12T12:00:00Z'));
+  const ended = await renderCalendar(config, new Date('2026-12-25T12:00:00Z'));
   const image = await loadImage(active);
   assert.equal(image.width, 1024); assert.equal(image.height, 768);
   assert.notDeepEqual(before, active);
   assert.notDeepEqual(active, ended);
 });
 
-test('photo upload validates real image data and normalizes a durable compact JPEG', async () => {
-  const source = createCanvas(80, 50);
-  const normalized = await normalizeBackground(source.toBuffer('image/png'));
-  assert.equal(normalized[0], 255); assert.equal(normalized[1], 216);
-  assert.ok(normalized.length < 1024 * 1024);
-  assert.ok((await normalizeBackground(normalized)).length > 100);
-  await assert.rejects(normalizeBackground(Buffer.from('<svg><script>bad()</script></svg>')), /véritable/);
-  const oversized = Buffer.from(source.toBuffer('image/png'));
-  oversized.writeUInt32BE(50000, 16);
-  await assert.rejects(normalizeBackground(oversized), /trop grande/);
-  const rendered = await renderCalendar(defaultConfig(), normalized);
-  assert.ok(rendered.length > 100);
+test('retired photo endpoints cannot read, replace or delete a background', async t => {
+  const app = await web(t);
+  for (const [url, method] of [['/background', 'GET'], ['/api/background', 'POST'], ['/api/background', 'DELETE']]) {
+    const response = await fetch(app.base + url, { method });
+    assert.equal(response.status, 410);
+    assert.match((await response.json()).error, /illustration Arki/);
+  }
+  assert.equal(app.requests.length, 0);
 });
 
 test('Dashboard EJS compiles with the real sidebar, and every JS-bound control exists', async () => {
@@ -78,6 +72,8 @@ test('Dashboard EJS compiles with the real sidebar, and every JS-bound control e
     initialError: null, role: 'admin', path: '/avent', discordUser: null, botUser: null,
   });
   assert.match(html, /Calendrier de l’Avent/);
+  assert.match(html, /\/avent-test jour:1/);
+  assert.doesNotMatch(html, /type="file"|av-bg-file|Choisir une photo/);
   const script = fs.readFileSync(path.join(__dirname, '../web/public/js/advent.js'), 'utf8');
   for (const match of script.matchAll(/\$\('([^']+)'\)/g)) {
     assert.ok(html.includes(`id="${match[1]}"`), `Missing DOM element ${match[1]}`);
@@ -91,7 +87,8 @@ async function web(t, auth = true) {
     init: async () => {},
     config: async () => config, history: async () => [], publication: async () => ({}),
     updatePublication: async patch => requests.push(patch),
-    background: async () => null, setBackground: async () => {},
+    background: async () => { throw new Error('Retired background must never be read'); },
+    setBackground: async () => { throw new Error('Retired background must never be written'); },
   };
   const app = express();
   app.use(express.json());

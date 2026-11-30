@@ -240,7 +240,7 @@
     finally { btn.disabled = false; }
   });
 
-  /* ---------- preview & background ---------- */
+  /* ---------- preview ---------- */
   function loadPreview() {
     var img = $('av-preview'), msg = $('av-preview-msg');
     msg.hidden = false; msg.textContent = 'Génération de l’aperçu du ' + selected + ' décembre…'; img.hidden = true;
@@ -249,30 +249,6 @@
     img.src = '/avent/preview.png?day=' + selected + '&t=' + Date.now();
   }
   $('av-preview-refresh').addEventListener('click', loadPreview);
-  function loadBackground() {
-    var img = $('av-bg'), msg = $('av-bg-msg');
-    img.hidden = true; msg.hidden = false; msg.textContent = 'Chargement…';
-    img.onload = function () { img.hidden = false; msg.hidden = true; $('av-bg-remove').disabled = false; };
-    img.onerror = function () { msg.textContent = 'Aucune photo envoyée — l’image par défaut est utilisée.'; $('av-bg-remove').disabled = true; };
-    img.src = '/avent/background?t=' + Date.now();
-  }
-  $('av-bg-file').addEventListener('change', async function (e) {
-    var f = e.target.files[0], fb = $('av-bg-feedback'); e.target.value = '';
-    if (!f) return;
-    if (['image/png', 'image/jpeg'].indexOf(f.type) < 0) return feedback(fb, 'Format refusé : PNG ou JPEG uniquement.', 'error');
-    if (f.size > 5 * 1024 * 1024) return feedback(fb, 'Fichier trop lourd (5 Mo maximum).', 'error');
-    var fd = new FormData(); fd.append('image', f);
-    feedback(fb, 'Envoi de la photo…');
-    try { await api('/avent/api/background', { method: 'POST', body: fd }); feedback(fb, 'Photo enregistrée.', 'ok'); loadBackground(); loadPreview(); }
-    catch (err) { feedback(fb, 'Envoi refusé : ' + err.message, 'error'); }
-  });
-  $('av-bg-remove').addEventListener('click', async function () {
-    var fb = $('av-bg-feedback');
-    if (!confirm('Retirer la photo et revenir à l’image par défaut ?')) return;
-    feedback(fb, 'Suppression…');
-    try { await api('/avent/api/background', { method: 'DELETE' }); feedback(fb, 'Photo retirée.', 'ok'); loadBackground(); loadPreview(); }
-    catch (err) { feedback(fb, 'Suppression impossible : ' + err.message, 'error'); }
-  });
 
   /* ---------- publication ---------- */
   var STATUS = { queued: ['En file d’attente', 'st-wait'], sending: ['Envoi à vérifier', 'st-wait'], pending: ['En cours', 'st-wait'], processing: ['En cours', 'st-wait'], published: ['Publié', 'st-ok'], updated: ['Mis à jour', 'st-ok'], error: ['Erreur', 'st-err'], failed: ['Échec', 'st-err'] };
@@ -362,7 +338,7 @@
       config = normalize(st.config || {}); applyMeta(st); setRevision();
       if (serverDate && Number(serverDate.month) === 12 && selected === 1) selected = Math.min(24, Number(serverDate.day)) || 1;
       $('av-loading').hidden = true; $('av-app').hidden = false;
-      renderAll(); loadPreview(); loadBackground();
+      renderAll(); loadPreview();
       if (cat.ok === false) showAlert('Catalogue indisponible (' + cat.error + '). Les objets et packs ne peuvent pas être choisis ; saisis salon et rôles par ID.');
       clearInterval(pollTimer); pollTimer = setInterval(function () { if (!document.hidden) refreshState(true); }, 20000);
     } catch (err) {

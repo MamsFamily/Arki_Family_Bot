@@ -1,7 +1,9 @@
-# Liaison ArkiFamily → Lenexus : consultation uniquement
+# Liaison ArkiFamily → Lenexus
 
-Cette liaison ne migre aucune base et ne modifie aucun inventaire, paiement,
-commande, ticket ou salon Discord. ArkiFamily reste responsable de ces données ;
+Cette liaison ne migre aucune base. La consultation générale reste en lecture
+seule. Seule l’ouverture du calendrier de l’Avent peut réserver un cadeau, dans
+le registre Arki partagé avec Discord ; sa livraison est effectuée par le bot.
+Aucun paiement, commande, ticket ou salon Discord n’est créé par cette liaison.
 Lenexus reste responsable des tribus. Les sessions et tokens Discord restent séparés.
 
 ## Avant activation
@@ -30,18 +32,71 @@ Sans configuration, les écrans affichent une erreur explicite ; les anciens
 
 ## Contrat versionné
 
-Requêtes GET seulement vers `/api/nexus/v1/account`, `/catalog`, `/staff?page=1`
+Requêtes GET vers `/api/nexus/v1/account`, `/catalog`, `/staff?page=1`
 et `/map-status`. Les routes de compte exigent `Authorization: Bearer …`,
 `X-Arki-Actor-Id` et `X-Arki-Guild-Id`. Le backend Lenexus déduit l'acteur de sa
 session Discord et la source vérifie sa présence sur le serveur.
 
-`GET /api/nexus/v1/map-status` est l'unique exception à l'identité Discord : la
+`GET /api/nexus/v1/map-status` est accessible sans identité Discord : la
 clé de liaison reste obligatoire. La réponse contient `schemaVersion`, `checkedAt`
 et les 12 slugs publics approuvés avec leur état normalisé, sans identifiant GPanel
 ni détail de ressource. Une erreur de ressource pour une carte devient `unknown`;
 une panne générale de GPanel renvoie `503`. Le résultat est mis en cache 20 secondes
 et cette route est limitée à 600 demandes par minute et par adresse IP. Les réponses
 restent `no-store`.
+
+### Calendrier de l’Avent partagé
+
+- `GET /api/nexus/v1/advent/public` et `/advent/image` : état public et illustration
+  approuvée du jour, pour l’accueil. Clé serveur et serveur Discord configuré
+  obligatoires, mais aucune session joueur requise.
+- `GET /api/nexus/v1/advent/me` : même calendrier et uniquement les ouvertures du
+  joueur dont l’identité est vérifiée. Aucun cadeau futur n’est dévoilé.
+- `POST /api/nexus/v1/advent/open` : seule écriture autorisée. Corps `{year,day}`.
+  L’identité vient des en-têtes serveur authentifiés et de la vérification de
+  présence sur Discord, jamais du corps ou de paramètres choisis par le navigateur.
+  Le backend du Nexus exige en plus sa session Discord et son jeton CSRF.
+- Les deux supports réutilisent la même clé unique année/jour/serveur/joueur,
+  le même verrou PostgreSQL et le même cadeau déjà tiré. Aucun quota local ou
+  synchronisation a posteriori. Un double clic simultané peut recevoir `409` :
+  relire l’état avant de réessayer, sans créer un second cadeau.
+- Une ouverture site réserve le cadeau en `pending`. Le bot reprend les
+  livraisons toutes les 30 secondes environ, sans doublons d’inventaire ; un bot
+  arrêté laisse la livraison en attente, il ne fait pas croire à une livraison.
+  Les rôles de la veille ne sont jamais attribués après expiration.
+- Le jour et l’éligibilité sont calculés côté serveur, heure de Paris.
+  Les jours passés restent perdus et une page restée ouverte ne peut pas
+  consommer accidentellement la case du lendemain.
+
+## Intégration dans le vrai projet Nexus
+
+La copie `.local/lenexus-bridge` n’est pas le site public et est exclue de Git.
+Les modifications du site et de son API sont conservées dans
+`nexus-bridge/lenexus-advent.patch`, sans secrets ni données de joueurs.
+Régénération depuis la copie de travail : `node scripts/export-lenexus-advent.js`.
+Le script exporte le patch et effectue seulement une vérification à blanc, sans
+modifier le projet séparé ou déployer un service.
+
+Appliquer ce patch après revue dans le workspace JavaScript **du vrai site**
+(racine contenant `artifacts/`), sur une branche dédiée et sans remplacer ses
+autres fichiers. Vérifier d’abord `git apply --check /chemin/lenexus-advent.patch`.
+Si les points d’insertion ont changé, intégrer les deux imports/montages
+manuellement plutôt que remplacer les pages ou les routes existantes.
+Le patch ajoute les fichiers de calendrier et ses tests ; les seuls changements
+de fichiers existants concernent le montage du routeur, le composant d’accueil
+et l’inclusion des tests.
+
+Vérifier avec Node.js >=22.16 :
+`pnpm --filter @workspace/api-server test`,
+`pnpm --filter @workspace/api-server build`,
+`pnpm --filter @workspace/arki-tribes typecheck` et le build Vite avec
+`PORT` et `BASE_PATH` configurés comme dans son environnement.
+Le contrôle de type API global a encore des erreurs antérieures hors calendrier :
+ne pas les cacher ni les traiter comme des erreurs introduites par cette liaison.
+
+Mettre à jour le service Arki et le site/API Nexus séparément, uniquement après
+accord de publication. Ne pas publier cette copie comme nouveau site de remplacement.
+Le compte Discord utilisé sur le site doit être celui du joueur sur le serveur.
 
 - Compte : uniquement son inventaire, ses 50 dernières commandes, ses tickets
   shop/spawn/reclaim et 30 mouvements d'inventaire. Pas de notes staff ni de
@@ -58,7 +113,8 @@ supprimé. `paid` signifie encaissé, pas une nouvelle preuve de livraison.
 ## Contrôles avant mise en ligne
 
 - Joueur A : ne voit jamais les données du joueur B, même avec un ID dans l'URL.
-- Visiteur anonyme : refusé par Lenexus.
+- Visiteur anonyme : consultation du calendrier public autorisée ; compte,
+  ouvertures personnelles et ouverture du jour refusés sans session Discord.
 - Staff sans autorisation ArkiFamily : refusé.
 - Clé absente/invalide, serveur différent, Discord ou PostgreSQL indisponibles :
   erreur explicite, aucun repli local ou écriture.

@@ -1,5 +1,15 @@
 const commands = [
   {
+    name: 'avent-test',
+    description: 'Teste en privé une case de l’Avent, sans distribuer de cadeau (Admin)',
+    dm_permission: false,
+    // Runtime checks include Arki's admin role, which need not have Discord's
+    // Administrator permission. Do not hide this command behind that bit alone.
+    options: [
+      { name: 'jour', type: 4, description: 'Journée de décembre à simuler', required: true, min_value: 1, max_value: 24 },
+    ],
+  },
+  {
     name: 'bouton-role',
     description: 'Publie un message avec un bouton pour prendre ou retirer un rôle',
     dm_permission: false,

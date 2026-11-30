@@ -9,6 +9,9 @@ const inventory = require('../inventoryManager');
 const cron = require('node-cron');
 
 const repository = new Repository();
+const testHandler = require('./test-command').createAdventTestHandler({
+  readConfig: async () => { await repository.init(); return repository.config(); },
+});
 let service;
 let currentClient;
 let timer;
@@ -42,7 +45,7 @@ async function updatePublicMessage(client) {
       throw new Error('Le message existant est dans un autre salon ou serveur. Conserve sa destination pour le mettre à jour.');
     }
     const active = config.enabled && today.year === config.year && today.month === 12 && today.day <= 24;
-    const image = await renderCalendar(config, await repo.background());
+    const image = await renderCalendar(config);
     const embed = new EmbedBuilder().setTitle(config.title).setDescription(config.message || 'Ouvre la case du jour.')
       .setImage('attachment://calendrier-avent.png').setColor(0xb99551)
       .setFooter({ text: 'Une ouverture par joueur et par jour • Heure de Paris • Aucun rattrapage' });
@@ -99,6 +102,7 @@ async function initRuntime(client) {
 }
 
 async function handleInteraction(interaction) {
+  if (await testHandler.handle(interaction)) return true;
   if (!interaction.isButton() || !interaction.customId.startsWith('advent:open:')) return false;
   await interaction.deferReply({ ephemeral: true });
   try {

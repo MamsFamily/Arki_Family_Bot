@@ -39,7 +39,7 @@ DATABASE_PUBLIC_URL = "postgresql://postgres:cFYlRChDzHhHiGdDJmeFzeoFJVjKBRIq@ya
 
 [userenv.development]
 DASHBOARD_ONLY = "true"
-LENEXUS_NODE_BINARY = "/nix/store/a1kxazxkgw7mjbjgisvah95p1r3n5ykl-nodejs-22.16.0/bin/node"
+LENEXUS_NODE_BINARY = "/nix/store/6297gzc1jw9dbw18ihhin6s2nc1nb65v-nodejs-22.23.5/bin/node"
 
 [[ports]]
 localPort = 5000

@@ -9,9 +9,17 @@ Le cadeau est commun par défaut. L’utilisateur souhaite aussi pouvoir program
 
 Les cadeaux doivent prendre en charge les objets de l’inventaire, les items occasionnels nommés et les rôles pour la journée. Un rôle déjà possédé avant l’ouverture ne doit pas être retiré par le calendrier.
 
+Certains jours doivent également pouvoir offrir un ticket de tombola. L’utilisateur a choisi l’inscription automatique dès la réception du ticket et un déclenchement manuel du tirage. L’éligibilité après un gain, notamment entre plusieurs tombolas, reste à clarifier avec lui.
+
+Si un ticket ne compte pas parce que le joueur a déjà gagné, l’utilisateur souhaite l’en informer « de manière gentille et dans l’esprit de Noël et de partage », plutôt que de laisser cette exclusion invisible.
+
+Le calendrier doit aussi apparaître sur l’accueil du Nexus, avec le jour courant et les cases passées. L’utilisateur veut pouvoir ouvrir sur le site ou Discord, jamais les deux : le compte Discord et le registre d’ouvertures doivent être communs, pas deux quotas synchronisés après coup.
+
 L’utilisateur a ensuite fourni une illustration tropicale enneigée de Noël avec logo Arki Family et cadres dorés, en précisant « Voilà ce que je veux exactement ». Utiliser cette illustration approuvée comme base, et non une nouvelle interprétation simplifiée. Le calendrier public comporte 24 cases et suit les dates, pas les ouvertures individuelles : l’ouverture d’un joueur ne doit pas empêcher les autres d’obtenir leur cadeau.
 
 L’utilisateur souhaite un visuel plus joli et festif et des numéros disposés aléatoirement plutôt que dans l’ordre. Après explication de la limite des images Discord, il a renoncé aux cases cliquables : conserver le bouton d’ouverture unique.
+
+L’utilisateur a demandé de retirer l’ajout de photo du Dashboard, devenu inutile avec l’illustration approuvée. Il souhaite tester comme un joueur sur Discord et a choisi une simulation sans gains : ne créditer aucun objet, n’attribuer aucun rôle et ne pas consommer une ouverture réelle pendant les tests.
 
 **Why:** l’utilisateur a défini ces règles et confirmé l’absence de rattrapage lors de la préparation du calendrier.
 

@@ -68,11 +68,16 @@ function createBridgeRouter({
   store = require('../pgStore'),
   settings = require('../settingsManager'),
   legionApi = legion,
+  advent,
   fetchImpl = fetch,
   config = () => ({ token: process.env.NEXUS_BRIDGE_TOKEN, enabled: process.env.NEXUS_BRIDGE_ENABLED === 'true',
     discordToken: process.env.DISCORD_TOKEN }),
 } = {}) {
   const router = express.Router();
+  let calendar = advent;
+  const adventCalendar = () => calendar || (calendar = require('../advent/nexus').createNexusCalendar({
+    repository: require('../advent/runtime').repository,
+  }));
   const buckets = new Map();
   let mapStatusCache = null;
   let mapStatusCacheUntil = 0;
@@ -101,12 +106,27 @@ function createBridgeRouter({
     res.set('Cache-Control', 'private, no-store');
     res.set('X-Content-Type-Options', 'nosniff');
     try {
-      if (req.method !== 'GET') throw new BridgeError(405, 'Liaison en lecture seule.');
+      const calendarOpening = req.method === 'POST' && req.path === '/advent/open';
+      if (req.method !== 'GET' && !calendarOpening) throw new BridgeError(405, 'Seule l’ouverture du calendrier autorise une écriture.');
       const cfg = config();
       if (!cfg.enabled || !cfg.token || cfg.token.length < 32) throw new BridgeError(503, 'Liaison Lenexus non configurée.');
       const supplied = /^Bearer ([^\s]+)$/i.exec(req.get('authorization') || '')?.[1] || '';
       const hash = v => createHash('sha256').update(v).digest();
       if (!timingSafeEqual(hash(supplied), hash(cfg.token))) throw new BridgeError(401, 'Accès refusé.');
+      // The homepage may read this public information without identifying a
+      // player. The server credential and configured guild are still required.
+      if (req.path === '/advent/public' || req.path === '/advent/image') {
+        const guild = req.get('X-Arki-Guild-Id');
+        if (!snowflake(guild) || guild !== settings.getSettings().guild?.guildId) throw new BridgeError(403, 'Serveur Discord non autorisé.');
+        const now = Date.now();
+        for (const [key, bucket] of buckets) if (now >= bucket.until) buckets.delete(key);
+        const key = `calendar-public:${req.ip || 'unknown'}`;
+        const bucket = buckets.get(key) || { count: 0, until: now + 60000 };
+        if (buckets.size >= 10000 || ++bucket.count > 600) throw new BridgeError(429, 'Trop de demandes.');
+        buckets.set(key, bucket);
+        req.bridge = { guild };
+        return next();
+      }
       // Public website status is read-only and intentionally returns only the
       // twelve approved map slugs and normalized state; no actor or DB is needed.
       if (req.path === '/map-status') {
@@ -149,6 +169,21 @@ function createBridgeRouter({
   });
   const read = key => store.getData(key, undefined, { throwOnError: true });
   const metadata = guild => ({ schemaVersion: 1, guildId: guild, fetchedAt: new Date().toISOString() });
+  const calendarRoute = action => async (req, res, next) => {
+    try { await action(adventCalendar(), req, res); }
+    catch (error) {
+      if ([400, 403, 409, 429].includes(error.status)) return next(new BridgeError(error.status, error.message));
+      next(error);
+    }
+  };
+  router.get('/advent/public', calendarRoute(async (calendar, req, res) => res.json(await calendar.publicState(req.bridge.guild))));
+  router.get('/advent/image', calendarRoute(async (calendar, req, res) => res.type('png').send(await calendar.image(req.bridge.guild))));
+  router.get('/advent/me', calendarRoute(async (calendar, req, res) => res.json(await calendar.personalState(req.bridge.guild, req.bridge.actor))));
+  router.post('/advent/open', express.json({ limit: '1kb' }), calendarRoute(async (calendar, req, res) => {
+    // Ignore body/query account IDs; only the authenticated server assertion
+    // can select the player. All other bridge writes remain forbidden.
+    res.json(await calendar.open(req.bridge.guild, req.bridge.actor, { year: req.body?.year, day: req.body?.day }));
+  }));
 
   router.get('/map-status', async (_req, res, next) => {
     try { res.json(await readPublicMapStatus()); }

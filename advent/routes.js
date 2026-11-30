@@ -1,5 +1,4 @@
 const express = require('express');
-const multer = require('multer');
 const axios = require('axios');
 const { PermissionsBitField } = require('discord.js');
 const { repository: defaultRepository } = require('./runtime');
@@ -7,7 +6,7 @@ const { getSettings } = require('../settingsManager');
 const pgStore = require('../pgStore');
 const { protectedRoles, SENSITIVE_PERMISSIONS } = require('../roleButtonCommand');
 const { validateConfig, chooseReward, parisDate } = require('./model');
-const { normalizeBackground, renderCalendar } = require('./image');
+const { renderCalendar } = require('./image');
 
 async function catalog() {
   const [items, packs] = await Promise.all([
@@ -38,7 +37,6 @@ async function catalog() {
 
 function createAdventRouter({ requireAdmin, repository = defaultRepository, catalogSource = catalog }) {
   const router = express.Router();
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   router.use(requireAdmin);
   router.use(async (req, res, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -76,26 +74,15 @@ function createAdventRouter({ requireAdmin, repository = defaultRepository, cata
     const day = Number(req.query.day || 1);
     if (!Number.isInteger(day) || day < 1 || day > 24) throw new Error('Jour de prévisualisation invalide.');
     const config = await repository.config();
-    const buffer = await renderCalendar(config, await repository.background(), new Date(Date.UTC(config.year, 11, day, 12)));
+    const buffer = await renderCalendar(config, new Date(Date.UTC(config.year, 11, day, 12)));
     res.type('png').send(buffer);
   }));
-  router.get('/background', route(async (req, res) => {
-    const buffer = await repository.background();
-    if (!buffer) return res.sendStatus(404);
-    res.type('jpeg').send(buffer);
-  }));
-  router.post('/api/background', (req, res, next) => upload.single('image')(req, res, error => {
-    if (error) return res.status(400).json({ ok: false, error: 'Photo trop volumineuse ou invalide (PNG/JPEG, 5 Mo maximum).' });
-    next();
-  }), route(async (req, res) => {
-    if (!req.file) throw new Error('Choisis une photo PNG ou JPEG.');
-    await repository.setBackground(await normalizeBackground(req.file.buffer));
-    res.json({ ok: true });
-  }));
-  router.delete('/api/background', route(async (req, res) => {
-    await repository.setBackground(null);
-    res.json({ ok: true });
-  }));
+  // Retire old clients explicitly; no upload is parsed or stored anymore.
+  const retiredBackground = (req, res) => res.status(410).json({
+    ok: false, error: 'Le calendrier utilise uniquement l’illustration Arki approuvée. L’ajout de photo a été retiré.',
+  });
+  router.get('/background', retiredBackground);
+  router.all('/api/background', retiredBackground);
   router.post('/api/simulate', route(async (req, res) => {
     const day = Number(req.body?.day);
     if (!Number.isInteger(day) || day < 1 || day > 24) throw new Error('Jour de test invalide.');

@@ -26,7 +26,6 @@ class Repository {
         error TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(claim_id,role_id)
       );
       CREATE TABLE IF NOT EXISTS arki_advent_publication (id INTEGER PRIMARY KEY CHECK(id=1), value JSONB NOT NULL);
-      CREATE TABLE IF NOT EXISTS arki_advent_background (id INTEGER PRIMARY KEY CHECK(id=1), data BYTEA NOT NULL);
     `).catch(error => { this.initializing = null; throw error; });
     await this.initializing;
   }
@@ -69,6 +68,12 @@ class Repository {
   }
   async findClaim(year, day, guild, user) {
     return (await this.db().query('SELECT * FROM arki_advent_claims WHERE year=$1 AND day=$2 AND guild_id=$3 AND user_id=$4', [year, day, guild, user])).rows[0];
+  }
+  async playerClaims(year, guild, user) {
+    return (await this.db().query(
+      'SELECT day,status,reward FROM arki_advent_claims WHERE year=$1 AND guild_id=$2 AND user_id=$3 ORDER BY day',
+      [year, guild, user]
+    )).rows;
   }
   async insertClaim(claim) {
     return (await this.db().query(
@@ -129,14 +134,6 @@ class Repository {
        ON CONFLICT(id) DO UPDATE SET value=arki_advent_publication.value || EXCLUDED.value`,
       [JSON.stringify(patch)]
     );
-  }
-  async background() {
-    return (await this.db().query('SELECT data FROM arki_advent_background WHERE id=1')).rows[0]?.data || null;
-  }
-  async setBackground(buffer) {
-    if (buffer) await this.db().query('INSERT INTO arki_advent_background(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data', [buffer]);
-    else await this.db().query('DELETE FROM arki_advent_background WHERE id=1');
-    await this.updatePublication({ imageRevision: Date.now() });
   }
 }
 

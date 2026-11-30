@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { defaultConfig, validateConfig, chooseReward, assertToday, parisDate, midnightAfter } = require('../advent/model');
 const { createAdventService } = require('../advent/service');
+const { createNexusCalendar } = require('../advent/nexus');
 
 const GUILD = '1200000000000000001';
 const USER = '1200000000000000002';
@@ -29,6 +30,7 @@ function harness(config = configuration()) {
   let forbiddenRole = false;
   const same = (row, guild, user, role) => row.guild_id === guild && row.user_id === user && row.role_id === role;
   const repo = {
+    init: async () => {},
     async withLock(key, callback) {
       if (locked) throw Object.assign(new Error('Opération en cours'), { status: 409 });
       locked = true;
@@ -36,6 +38,7 @@ function harness(config = configuration()) {
     },
     config: async () => config,
     findClaim: async (year, day, guild, user) => claims.find(row => row.year === year && row.day === day && row.guild_id === guild && row.user_id === user),
+    playerClaims: async (year, guild, user) => claims.filter(row => row.year === year && row.guild_id === guild && row.user_id === user),
     insertClaim: async claim => {
       const row = { ...structuredClone(claim), status: 'pending', created_at: current.toISOString() };
       claims.push(row); return row;
@@ -92,6 +95,8 @@ function harness(config = configuration()) {
   return {
     config, claims, grants, receipts, balances, roles, adds, removes, repo,
     open: (user = USER, overrides = {}) => service.open({ year: 2026, guildId: GUILD, userId: user, ...overrides }),
+    reserve: (user = USER, overrides = {}) => service.reserve({ year: 2026, guildId: GUILD, userId: user, ...overrides }),
+    calendar: () => createNexusCalendar({ repository: repo, now: () => current }),
     resume: () => service.resume(),
     date: value => { current = new Date(value); },
     restart: () => { service = createAdventService(deps); },
@@ -103,6 +108,96 @@ function harness(config = configuration()) {
     get attempts() { return attempts; }, get rolls() { return rolls; },
   };
 }
+
+test('Nexus reserves the same opening as Discord without delivering, rerolling or creating a second gift', async () => {
+  const config = configuration();
+  config.days[0].mode = 'random';
+  config.days[0].rewards.push({ ...structuredClone(config.days[0].rewards[0]), id: 'second', label: 'Second gift' });
+  const h = harness(config);
+  const reserved = await h.reserve(USER, { expectedDay: 1 });
+  assert.equal(reserved.claim.status, 'pending');
+  assert.equal(h.attempts, 0);
+  assert.equal(h.rolls, 1);
+  const discord = await h.open();
+  assert.equal(discord.alreadyClaimed, true);
+  assert.equal(discord.claim.id, reserved.claim.id);
+  assert.deepEqual(discord.claim.reward, reserved.claim.reward);
+  assert.equal(h.claims.length, 1);
+  assert.equal(h.rolls, 1);
+  assert.equal(h.attempts, 1);
+  assert.equal(h.balances.get(`${USER}:diamants`), 20);
+  const retried = await h.reserve();
+  assert.equal(retried.alreadyClaimed, true);
+  assert.equal(retried.claim.status, 'delivered');
+  assert.equal(h.attempts, 1);
+});
+
+test('Discord first blocks a second Nexus gift and simultaneous cross-channel requests cannot duplicate a claim', async () => {
+  const h = harness();
+  const results = await Promise.allSettled([h.open(), h.reserve()]);
+  assert.equal(h.claims.length, 1);
+  assert.equal(h.balances.get(`${USER}:diamants`), 20);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  const siteRetry = await h.reserve();
+  assert.equal(siteRetry.alreadyClaimed, true);
+  assert.equal(siteRetry.claim.status, 'delivered');
+  assert.equal(h.attempts, 1);
+});
+
+test('site-first opening survives a bot restart and background delivery credits exactly once', async () => {
+  const h = harness();
+  await h.reserve();
+  h.restart();
+  await h.resume();
+  await h.resume();
+  assert.equal(h.claims.length, 1);
+  assert.equal(h.claims[0].status, 'delivered');
+  assert.equal(h.attempts, 1);
+  assert.equal(h.balances.get(`${USER}:diamants`), 20);
+});
+
+test('a stale Nexus tab cannot consume the next day and missed-day reservations are prohibited', async () => {
+  const h = harness();
+  h.date('2026-12-02T00:10:00+01:00');
+  await assert.rejects(h.reserve(USER, { expectedDay: 1 }), /journée a changé/);
+  await assert.rejects(h.calendar().open(GUILD, USER, { year: 2026, day: 1 }), /journée a changé/);
+  assert.equal(h.claims.length, 0);
+  const result = await h.calendar().open(GUILD, USER, { year: 2026, day: 2 });
+  assert.equal(result.claim.day, 2);
+  assert.equal(result.claim.status, 'pending');
+  assert.equal(h.attempts, 0);
+});
+
+test('calendar public state reveals no rewards and personal state is scoped to the authenticated actor', async () => {
+  const h = harness(), calendar = h.calendar();
+  await h.open('1200000000000000009');
+  await h.reserve();
+  const publicState = await calendar.publicState(GUILD);
+  assert.equal(publicState.days.length, 24);
+  assert.equal(publicState.days[0].state, 'today');
+  assert.equal(publicState.canOpenToday, true);
+  assert.equal(publicState.claims, undefined);
+  assert.doesNotMatch(JSON.stringify(publicState), /Cadeau commun|diamants|credits|weight/);
+  const own = await calendar.personalState(GUILD, USER);
+  assert.equal(own.discordUserId, USER);
+  assert.equal(own.claims.length, 1);
+  assert.equal(own.claims[0].status, 'pending');
+  assert.equal(own.claims[0].reward.label, 'Cadeau commun');
+  assert.equal(own.claims[0].reward.weight, undefined);
+  assert.equal(own.claims[0].reward.entries, undefined);
+  await assert.rejects(calendar.publicState('1200000000000000099'), /pas configuré/);
+});
+
+test('Nexus never reserves a gift outside the calendar period or when disabled', async () => {
+  const h = harness(), calendar = h.calendar();
+  h.date('2026-11-30T12:00:00Z');
+  assert.equal((await calendar.publicState(GUILD)).canOpenToday, false);
+  await assert.rejects(calendar.open(GUILD, USER, { year: 2026, day: 1 }), /uniquement/);
+  h.date('2026-12-01T12:00:00Z');
+  h.config.enabled = false;
+  await assert.rejects(calendar.open(GUILD, USER, { year: 2026, day: 1 }), /pas activé/);
+  assert.equal(h.claims.length, 0);
+});
 
 test('Paris midnight controls December eligibility and role expiry, not UTC midnight', () => {
   assert.deepEqual(parisDate(new Date('2026-11-30T23:00:00Z')), { year: 2026, month: 12, day: 1 });
