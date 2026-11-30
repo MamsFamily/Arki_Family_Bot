@@ -6,8 +6,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createCanvas, loadImage } = require('canvas');
 const { defaultConfig } = require('../advent/model');
-const { renderCalendar, normalizeBackground } = require('../advent/image');
+const { renderCalendar, normalizeBackground, calendarOrder } = require('../advent/image');
 const { createAdventRouter } = require('../advent/routes');
+
+test('festive doors are shuffled once per edition with every number appearing exactly once', () => {
+  const order = calendarOrder(2026);
+  const ordered = Array.from({ length: 24 }, (_, i) => i + 1);
+  assert.deepEqual([...order].sort((a, b) => a - b), ordered);
+  assert.notDeepEqual(order, ordered);
+  assert.deepEqual(order, calendarOrder(2026));
+  assert.notDeepEqual(order, calendarOrder(2027));
+});
 
 test('calendar renders 24-case images for before, during and after Advent without a photo', async () => {
   const config = defaultConfig(new Date('2026-11-01T00:00:00Z'));

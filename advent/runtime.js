@@ -3,7 +3,7 @@ const { createHash } = require('node:crypto');
 const { Repository } = require('./repository');
 const { createAdventService } = require('./service');
 const { createDiscordAdapter } = require('./discord');
-const { renderCalendar } = require('./image');
+const { renderCalendar, CALENDAR_STYLE } = require('./image');
 const { parisDate } = require('./model');
 const inventory = require('../inventoryManager');
 const cron = require('node-cron');
@@ -31,7 +31,7 @@ async function updatePublicMessage(client) {
     if (!pub.messageId && pub.status === 'sending') return;
     const today = parisDate();
     const signature = createHash('sha256').update(JSON.stringify({
-      revision: config.revision, imageRevision: pub.imageRevision, date: today,
+      revision: config.revision, imageRevision: pub.imageRevision, date: today, style: CALENDAR_STYLE,
     })).digest('hex');
     if (pub.signature === signature && pub.status !== 'queued') return;
     if (!config.guildId || !config.channelId) throw new Error('Serveur et salon du calendrier manquants.');

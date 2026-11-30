@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "bHdtYUZXYmn9RVkxrdF-t"
+uri = "file://generated-artifacts/calendrier-avent-festif.png"
+type = "image"
+title = "Calendrier de l’Avent — nouveau visuel"
+description = "Aperçu du 1er décembre : numéros mélangés, petits cadeaux, guirlande et case du jour dorée. Fond provisoire, bouton Discord unique conservé."
+logical_id = "2ca90d5c-e21c-4695-8209-72a8d4d2d072"
+content_hash = "sha256:ba98f8ba2b5a77b9f37b7003608cfbe821a73e138b9aa520c02ce2cf345b15dd"
+size = 353874
+mtime_ms = 1796035817640
+storage_uri = "gcs://replit-rams-assets-worf/rams/assets/repl:04bdced9-88e8-4dcd-b344-8f6fb4a5fefd/2ca90d5c-e21c-4695-8209-72a8d4d2d072/79ab6b64-2f89-46eb-94c3-d1e8f7e3ee33"
+storage_version_token = "1796035840720553"
+content_type = "image/png"
