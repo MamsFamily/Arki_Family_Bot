@@ -1,8 +1,9 @@
 const { createCanvas, loadImage } = require('canvas');
 const { createHash } = require('node:crypto');
 const { parisDate } = require('./model');
+const { renderApprovedCalendar } = require('./artwork');
 
-const CALENDAR_STYLE = 'festive-gifts-1';
+const CALENDAR_STYLE = 'approved-tropical-christmas-1';
 
 // Seeded by the edition, not the date/revision: doors never move at midnight
 // or when an administrator changes a gift.
@@ -124,6 +125,7 @@ async function normalizeBackground(buffer) {
 }
 
 async function renderCalendar(config, background, date = new Date()) {
+  if (!background) return renderApprovedCalendar(config, date);
   const canvas = createCanvas(1200, 920);
   const ctx = canvas.getContext('2d');
   const gradient = ctx.createLinearGradient(0, 0, 1200, 920);

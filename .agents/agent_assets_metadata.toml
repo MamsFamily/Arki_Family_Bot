@@ -14,3 +14,31 @@ mtime_ms = 1796035817640
 storage_uri = "gcs://replit-rams-assets-worf/rams/assets/repl:04bdced9-88e8-4dcd-b344-8f6fb4a5fefd/2ca90d5c-e21c-4695-8209-72a8d4d2d072/79ab6b64-2f89-46eb-94c3-d1e8f7e3ee33"
 storage_version_token = "1796035840720553"
 content_type = "image/png"
+
+[[outputs]]
+id = "SZY17DCDzsHYRIckvULaF"
+uri = "file://generated-artifacts/calendrier-arki-modele-1.png"
+type = "image"
+title = "Ton modèle — aperçu du 1er décembre"
+description = "Illustration fournie conservée comme base, avec le bouton Discord unique inchangé."
+logical_id = "f3fc18b2-e426-43f1-95f9-80f95422f914"
+content_hash = "sha256:fdcf70f56370d00eab9b9881cd333002791464421ed5348c48c4d692ab76cba9"
+size = 1782369
+mtime_ms = 1796045351486
+storage_uri = "gcs://replit-rams-assets-worf/rams/assets/repl:04bdced9-88e8-4dcd-b344-8f6fb4a5fefd/f3fc18b2-e426-43f1-95f9-80f95422f914/4b517eb9-f08d-4b93-862c-6f716288ae53"
+storage_version_token = "1796045393369086"
+content_type = "image/png"
+
+[[outputs]]
+id = "P6k7rPehf7SvXD1ThdxWH"
+uri = "file://generated-artifacts/calendrier-arki-modele-12.png"
+type = "image"
+title = "Exemple du 12 décembre"
+description = "La case dorée suit le jour réel et les dates passées sont assombries, sans changer les emplacements."
+logical_id = "fb3a1fc4-d670-4268-b81c-e49f974e9343"
+content_hash = "sha256:af199ea414b3c3fe63582777051e08d990fcd4025efd9ffa639cc705136abe2c"
+size = 1701229
+mtime_ms = 1796045351894
+storage_uri = "gcs://replit-rams-assets-worf/rams/assets/repl:04bdced9-88e8-4dcd-b344-8f6fb4a5fefd/fb3a1fc4-d670-4268-b81c-e49f974e9343/11eebad0-df36-4fc5-b686-a780e2701b5b"
+storage_version_token = "1796045393878378"
+content_type = "image/png"

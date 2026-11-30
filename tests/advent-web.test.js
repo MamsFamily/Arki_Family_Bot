@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createCanvas, loadImage } = require('canvas');
 const { defaultConfig } = require('../advent/model');
 const { renderCalendar, normalizeBackground, calendarOrder } = require('../advent/image');
+const { APPROVED_ORDER } = require('../advent/artwork');
 const { createAdventRouter } = require('../advent/routes');
 
 test('festive doors are shuffled once per edition with every number appearing exactly once', () => {
@@ -16,6 +17,34 @@ test('festive doors are shuffled once per edition with every number appearing ex
   assert.notDeepEqual(order, ordered);
   assert.deepEqual(order, calendarOrder(2026));
   assert.notDeepEqual(order, calendarOrder(2027));
+  assert.deepEqual(order, APPROVED_ORDER);
+});
+
+test('approved illustration retains its scenery as the gold highlight moves through all 24 dates', async () => {
+  const config = defaultConfig(new Date('2026-11-30T12:00:00Z'));
+  const base = createCanvas(1024, 768);
+  const ctx = base.getContext('2d');
+  ctx.drawImage(await loadImage(await renderCalendar(config, null, new Date('2026-11-30T12:00:00Z'))), 0, 0);
+  const backgroundPixel = ctx.getImageData(100, 100, 1, 1).data;
+  const previous = Buffer.from(ctx.getImageData(0, 0, 1024, 768).data);
+  for (let day = 1; day <= 24; day++) {
+    ctx.drawImage(await loadImage(await renderCalendar(config, null, new Date(Date.UTC(2026, 11, day, 12)))), 0, 0);
+    assert.deepEqual(ctx.getImageData(100, 100, 1, 1).data, backgroundPixel, `Scenery changed on day ${day}`);
+    const index = APPROVED_ORDER.indexOf(day);
+    const x = [130, 261, 390, 518, 647, 774][index % 6];
+    const y = [246, 344, 440, 536][Math.floor(index / 6)];
+    const activePixel = ctx.getImageData(x + 10, y + 20, 1, 1).data;
+    const offset = ((y + 20) * 1024 + x + 10) * 4;
+    assert.notDeepEqual(Buffer.from(activePixel), previous.subarray(offset, offset + 4), `Door ${day} not highlighted`);
+  }
+});
+
+test('custom title and edition still update the approved illustration', async () => {
+  const config = defaultConfig(new Date('2026-11-30T12:00:00Z'));
+  const date = new Date('2026-11-30T12:00:00Z');
+  const original = await renderCalendar(config, null, date);
+  assert.notDeepEqual(await renderCalendar({ ...config, title: 'Noël sur Arki' }, null, date), original);
+  assert.notDeepEqual(await renderCalendar({ ...config, year: 2027 }, null, date), original);
 });
 
 test('calendar renders 24-case images for before, during and after Advent without a photo', async () => {
@@ -24,7 +53,7 @@ test('calendar renders 24-case images for before, during and after Advent withou
   const active = await renderCalendar(config, null, new Date('2026-12-12T12:00:00Z'));
   const ended = await renderCalendar(config, null, new Date('2026-12-25T12:00:00Z'));
   const image = await loadImage(active);
-  assert.equal(image.width, 1200); assert.equal(image.height, 920);
+  assert.equal(image.width, 1024); assert.equal(image.height, 768);
   assert.notDeepEqual(before, active);
   assert.notDeepEqual(active, ended);
 });
