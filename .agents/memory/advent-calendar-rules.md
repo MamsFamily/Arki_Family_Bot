@@ -9,9 +9,11 @@ Le cadeau est commun par défaut. L’utilisateur souhaite aussi pouvoir program
 
 Les cadeaux doivent prendre en charge les objets de l’inventaire, les items occasionnels nommés et les rôles pour la journée. Un rôle déjà possédé avant l’ouverture ne doit pas être retiré par le calendrier.
 
-Certains jours doivent également pouvoir offrir un ticket de tombola. L’utilisateur a choisi l’inscription automatique dès la réception du ticket et un déclenchement manuel du tirage. L’éligibilité après un gain, notamment entre plusieurs tombolas, reste à clarifier avec lui.
+Certains jours doivent également pouvoir offrir un ticket de tombola représenté par 🎫. L’inscription est automatique dès sa réception. Chaque ticket reçoit un numéro (ticket 1, ticket 2, ticket 3, etc.), conservé durablement avec le joueur auquel il appartient. Le résultat du tirage doit afficher le numéro du ticket gagnant et le nom de la personne.
 
-Si un ticket ne compte pas parce que le joueur a déjà gagné, l’utilisateur souhaite l’en informer « de manière gentille et dans l’esprit de Noël et de partage », plutôt que de laisser cette exclusion invisible.
+À l’ouverture de la case, annoncer le ticket gagné, son numéro, le nom du lot renseigné par l’utilisateur et un tirage prévu le lendemain matin. Le déclenchement du tirage avait été choisi manuel.
+
+Un gagnant reste éligible aux tombolas suivantes : l’utilisateur a explicitement retiré l’exclusion après un gain. Le lot remporté à la tombola doit être crédité automatiquement dans son inventaire, comme tous les autres gains du calendrier de l’Avent.
 
 Le calendrier doit aussi apparaître sur l’accueil du Nexus, avec le jour courant et les cases passées. L’utilisateur veut pouvoir ouvrir sur le site ou Discord, jamais les deux : le compte Discord et le registre d’ouvertures doivent être communs, pas deux quotas synchronisés après coup.
 
