@@ -14,3 +14,9 @@ Pour le calendrier de l’Avent, recréer un message introuvable exige une deman
 **Why:** une suppression peut être volontaire ; la mise à jour quotidienne ne doit pas republier le calendrier de sa propre initiative. La récupération du message ne doit jamais réinitialiser les ouvertures ou les cadeaux.
 
 **How to apply:** une mise à jour automatique signale le message manquant ; seule une nouvelle demande de publication peut autoriser sa recréation. Un envoi dont la confirmation manque reste bloqué pour vérification, y compris après redémarrage.
+
+Si le salon du calendrier change, vérifier l’absence de l’ancien message dans son salon d’origine, avec les permissions nécessaires, avant d’autoriser sa recréation dans le nouveau salon du même serveur.
+
+**Why:** rechercher l’ancien identifiant dans le nouveau salon produirait une erreur 10008 même si l’ancien message existe toujours. Un changement de salon ne doit ni créer deux calendriers ni remettre les cadeaux à zéro.
+
+**How to apply:** si l’ancien message existe encore ou si son absence ne peut pas être vérifiée, refuser la nouvelle publication avec une explication. Ne pas supprimer l’ancien message automatiquement.

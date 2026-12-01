@@ -123,17 +123,111 @@ test('ordinary edit failure does not delete the saved ID or attempt another send
   assert.equal(h.state.messageId, 'old-message');
 });
 
-test('moving the configured destination or receiving another guild never creates another calendar', async () => {
+test('a different server never creates another calendar', async () => {
   for (const update of [
-    h => { h.config.channelId = 'other-channel'; },
+    h => { h.state.guildId = 'other-guild'; },
     h => { h.channel.guildId = 'other-guild'; },
   ]) {
     const h = fixture();
     update(h);
-    await assert.rejects(h.run, /autre salon|inaccessible/);
+    await assert.rejects(h.run, /autre serveur|inaccessible/);
     assert.equal(h.sends.length, 0);
     assert.equal(h.edits.length, 0);
   }
+});
+
+function moveToNewChannel(h) {
+  const previous = { ...h.channel, messages: { ...h.channel.messages } };
+  h.config.channelId = 'new-channel';
+  h.client.channels.fetch = async id => {
+    assert.ok(['new-channel', 'channel'].includes(id));
+    return id === 'new-channel' ? h.channel : previous;
+  };
+  h.channel.messages.fetch = async () => { throw new Error('The old message must not be fetched in the new channel'); };
+  return previous;
+}
+
+test('admin can publish in a new channel after deletion is verified in the original channel', async () => {
+  const h = fixture();
+  const previous = moveToNewChannel(h);
+  const checked = [];
+  previous.messages.fetch = async query => { checked.push(query); throw discordError(10008); };
+  await h.run();
+  assert.deepEqual(checked, [{ message: 'old-message', force: true }]);
+  assert.equal(h.sends.length, 1);
+  assert.equal(h.edits.length, 0);
+  assert.equal(h.state.messageId, 'new-message');
+  assert.equal(h.state.channelId, 'new-channel');
+  assert.equal(h.state.previousMessageId, 'old-message');
+  assert.equal(h.state.previousChannelId, 'channel');
+  assert.equal(h.state.status, 'published');
+  await h.run();
+  assert.equal(h.sends.length, 1);
+});
+
+test('an existing original message blocks a second calendar in a different channel', async () => {
+  const h = fixture();
+  moveToNewChannel(h);
+  await assert.rejects(h.run, /existe encore dans l’ancien salon/);
+  assert.equal(h.sends.length, 0);
+  assert.equal(h.edits.length, 0);
+  assert.equal(h.state.messageId, 'old-message');
+  assert.equal(h.state.channelId, 'channel');
+});
+
+test('changing channel alone never authorizes automatic republication', async () => {
+  const h = fixture({ status: 'published' });
+  const previous = moveToNewChannel(h);
+  let checks = 0;
+  previous.messages.fetch = async () => { checks++; throw discordError(10008); };
+  await assert.rejects(h.run, /clique sur.*Publier/);
+  assert.equal(checks, 0);
+  assert.equal(h.sends.length, 0);
+  await queueCalendarPublication(h.repo);
+  await h.run();
+  assert.equal(h.sends.length, 1);
+});
+
+test('missing old-channel history permission cannot be mistaken for deletion', async () => {
+  const h = fixture();
+  const previous = moveToNewChannel(h);
+  previous.permissionsFor = () => ({ has: () => false });
+  previous.messages.fetch = async () => { throw discordError(10008); };
+  await assert.rejects(h.run, /Ancien salon inaccessible.*anciens messages/);
+  assert.equal(h.sends.length, 0);
+  assert.equal(h.state.messageId, 'old-message');
+});
+
+test('an inaccessible original channel or transient lookup error never authorizes moving', async () => {
+  for (const code of [50001, 50013, 10003, 'ETIMEDOUT']) {
+    const h = fixture();
+    const previous = moveToNewChannel(h);
+    previous.messages.fetch = async () => { throw discordError(code); };
+    await assert.rejects(h.run, error => error.code === code);
+    assert.equal(h.sends.length, 0);
+    assert.equal(h.state.channelId, 'channel');
+  }
+  const h = fixture();
+  moveToNewChannel(h);
+  h.client.channels.fetch = async id => id === 'new-channel' ? h.channel : null;
+  await assert.rejects(h.run, /Ancien salon inaccessible/);
+  assert.equal(h.sends.length, 0);
+});
+
+test('an uncertain send into the new channel cannot repeat after restart or another click', async () => {
+  const h = fixture();
+  const previous = moveToNewChannel(h);
+  previous.messages.fetch = async () => { throw discordError(10008); };
+  let attempts = 0;
+  h.channel.send = async () => { attempts++; throw discordError('ETIMEDOUT'); };
+  await assert.rejects(h.run);
+  assert.equal(h.state.channelId, 'new-channel');
+  assert.equal(h.state.previousChannelId, 'channel');
+  assert.equal(h.state.messageId, null);
+  assert.equal(h.state.status, 'sending');
+  await h.publisher()(h.client);
+  await assert.rejects(queueCalendarPublication(h.repo), /sans confirmation/);
+  assert.equal(attempts, 1);
 });
 
 test('a replacement send timeout remains blocked across polling, restarts and admin clicks', async () => {
