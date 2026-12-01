@@ -104,3 +104,12 @@
   .sk-grid { grid-template-columns:repeat(6,1fr); }
 }
 @media (prefers-reduced-motion:reduce) { .av *, .sk { animation:none !important; transition:none !important; } }
+
+.av-raffle { border:1px dashed var(--av-frost); border-radius:10px; padding:12px; display:grid; gap:10px; }
+.av-raffle.on { background:rgba(143,201,214,.06); }
+.av-ticket { display:block; margin-top:4px; font-size:.78rem; color:var(--av-frost); font-weight:700; }
+.av-raffles { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; }
+.av-raffle-card { border:1px solid var(--border); border-radius:10px; padding:12px; background:var(--bg-secondary); display:grid; gap:6px; font-size:.85rem; }
+.av-raffle-card .av-note { margin:0; }
+.av-raffle-card small { display:block; }
+.av-raffle-top { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }

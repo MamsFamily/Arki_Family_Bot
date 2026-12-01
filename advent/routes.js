@@ -8,6 +8,7 @@ const { protectedRoles, SENSITIVE_PERMISSIONS } = require('../roleButtonCommand'
 const { validateConfig, chooseReward, parisDate } = require('./model');
 const { renderCalendar } = require('./image');
 const { queueCalendarPublication } = require('./publication');
+const { RaffleRepository } = require('./raffle-repository');
 
 async function catalog() {
   const [items, packs] = await Promise.all([
@@ -36,7 +37,8 @@ async function catalog() {
   return { items, packs: packs.packs, roles, channels, guildId, discordError };
 }
 
-function createAdventRouter({ requireAdmin, repository = defaultRepository, catalogSource = catalog }) {
+function createAdventRouter({ requireAdmin, repository = defaultRepository, catalogSource = catalog,
+  raffleSource = (year, guild) => new RaffleRepository(repository.db()).summary(year, guild) }) {
   const router = express.Router();
   router.use(requireAdmin);
   router.use(async (req, res, next) => {
@@ -61,7 +63,9 @@ function createAdventRouter({ requireAdmin, repository = defaultRepository, cata
   router.get('/', (req, res) => res.render('advent', { initialError: null }));
   router.get('/api/state', route(async (req, res) => {
     const config = await repository.config();
-    res.json({ ok: true, config, claims: await repository.history(config.year, config.guildId), publication: await repository.publication(), serverDate: parisDate() });
+    res.json({ ok: true, config, claims: await repository.history(config.year, config.guildId),
+      raffles: await raffleSource(config.year, config.guildId),
+      publication: await repository.publication(), serverDate: parisDate() });
   }));
   router.get('/api/catalog', route(async (req, res) => res.json({ ok: true, ...await catalogSource() })));
   router.post('/api/config', route(async (req, res) => {

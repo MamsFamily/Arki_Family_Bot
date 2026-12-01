@@ -11,7 +11,7 @@ Les cadeaux doivent prendre en charge les objets de l’inventaire, les items oc
 
 Certains jours doivent également pouvoir offrir un ticket de tombola représenté par 🎫. L’inscription est automatique dès sa réception. Chaque ticket reçoit un numéro (ticket 1, ticket 2, ticket 3, etc.), conservé durablement avec le joueur auquel il appartient. Le résultat du tirage doit afficher le numéro du ticket gagnant et le nom de la personne.
 
-À l’ouverture de la case, annoncer le ticket gagné, son numéro, le nom du lot renseigné par l’utilisateur et un tirage prévu le lendemain matin. Le déclenchement du tirage avait été choisi manuel.
+À l’ouverture de la case, annoncer le ticket gagné, son numéro, le nom du lot renseigné par l’utilisateur et le tirage automatique le lendemain à 9 h, heure de Paris, y compris le 25 décembre pour les tickets du 24. L’utilisateur a précisé « 9h00 du matin heure de Paris », remplaçant le déclenchement manuel initial.
 
 Un gagnant reste éligible aux tombolas suivantes : l’utilisateur a explicitement retiré l’exclusion après un gain. Le lot remporté à la tombola doit être crédité automatiquement dans son inventaire, comme tous les autres gains du calendrier de l’Avent.
 

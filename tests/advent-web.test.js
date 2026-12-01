@@ -95,7 +95,7 @@ async function web(t, auth = true) {
   app.use(express.json());
   app.use('/avent', createAdventRouter({
     requireAdmin: (req, res, next) => auth ? next() : res.status(401).json({ ok: false }),
-    repository: repo, catalogSource: async () => catalog,
+    repository: repo, catalogSource: async () => catalog, raffleSource: async () => [],
   }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));

@@ -1,6 +1,7 @@
 const pgStore = require('../pgStore');
 const { defaultConfig } = require('./model');
 const { isDeepStrictEqual } = require('node:util');
+const { RaffleRepository, RAFFLE_SCHEMA } = require('./raffle-repository');
 
 class Repository {
   constructor(queryable = null) { this.queryable = queryable; this.initializing = null; }
@@ -26,6 +27,7 @@ class Repository {
         error TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(claim_id,role_id)
       );
       CREATE TABLE IF NOT EXISTS arki_advent_publication (id INTEGER PRIMARY KEY CHECK(id=1), value JSONB NOT NULL);
+      ${RAFFLE_SCHEMA}
     `).catch(error => { this.initializing = null; throw error; });
     await this.initializing;
   }
@@ -71,15 +73,32 @@ class Repository {
   }
   async playerClaims(year, guild, user) {
     return (await this.db().query(
-      'SELECT day,status,reward FROM arki_advent_claims WHERE year=$1 AND guild_id=$2 AND user_id=$3 ORDER BY day',
+      `SELECT c.day,c.status,c.reward,
+       CASE WHEN r.winner_ticket IS NOT NULL THEN jsonb_build_object(
+         'winnerTicket',r.winner_ticket,'winnerName',r.winner_name,
+         'isWinner',r.winner_user_id=c.user_id,'delivered',r.status='delivered') ELSE NULL END AS raffle_result
+       FROM arki_advent_claims c LEFT JOIN arki_advent_raffle_tickets t ON t.claim_id=c.id
+       LEFT JOIN arki_advent_raffles r ON r.id=t.raffle_id
+       WHERE c.year=$1 AND c.guild_id=$2 AND c.user_id=$3 ORDER BY c.day`,
       [year, guild, user]
     )).rows;
   }
   async insertClaim(claim) {
-    return (await this.db().query(
+    const insert = async () => (await this.db().query(
       'INSERT INTO arki_advent_claims(id,year,day,guild_id,user_id,reward) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING *',
       [claim.id, claim.year, claim.day, claim.guild_id, claim.user_id, JSON.stringify(claim.reward)]
     )).rows[0];
+    if (!claim.reward.raffle) return insert();
+    await this.db().query('BEGIN');
+    try {
+      const config = await this.config();
+      const saved = await new RaffleRepository(this.db()).issueTicket(await insert(), config.channelId);
+      await this.db().query('COMMIT');
+      return saved;
+    } catch (error) {
+      await this.db().query('ROLLBACK');
+      throw error;
+    }
   }
   async claimStatus(id, status, error = null) {
     await this.db().query('UPDATE arki_advent_claims SET status=$2,error=$3,updated_at=NOW() WHERE id=$1', [id, status, error]);

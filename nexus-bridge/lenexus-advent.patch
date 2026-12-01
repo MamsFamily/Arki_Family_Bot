@@ -2,7 +2,7 @@ diff --git a/artifacts/api-server/src/lib/advent-bridge.ts b/artifacts/api-serve
 new file mode 100644
 --- /dev/null
 +++ b/artifacts/api-server/src/lib/advent-bridge.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,130 @@
 +import { HttpError } from "./tribe-store";
 +
 +type RecordValue = Record<string, unknown>;
@@ -68,7 +68,25 @@ new file mode 100644
 +    if (typeof id !== "string" || !/^\d{17,20}$/.test(id)) throw invalid();
 +    return id;
 +  });
-+  return { day: value.day, status: value.status as "pending" | "delivered", reward: { label: value.reward.label, credits, roles } };
++  let ticket;
++  if (value.reward.ticket !== undefined) {
++    const raw = value.reward.ticket;
++    if (!record(raw) || typeof raw.raffleId !== "string" || !/^[a-f0-9-]{36}$/i.test(raw.raffleId) ||
++        !Number.isSafeInteger(raw.number) || Number(raw.number) < 1 || typeof raw.prizeLabel !== "string" ||
++        typeof raw.inventoryId !== "string" || typeof raw.drawAt !== "string" || !Number.isFinite(Date.parse(raw.drawAt))) throw invalid();
++    let result;
++    if (raw.result !== undefined) {
++      const r = raw.result;
++      if (!record(r) || !Number.isSafeInteger(r.winnerTicket) || Number(r.winnerTicket) < 1 ||
++          !(r.winnerName === null || typeof r.winnerName === "string") ||
++          typeof r.isWinner !== "boolean" || typeof r.delivered !== "boolean") throw invalid();
++      result = { winnerTicket: Number(r.winnerTicket), winnerName: r.winnerName as string | null, isWinner: r.isWinner, delivered: r.delivered };
++    }
++    ticket = { raffleId: raw.raffleId, number: Number(raw.number), prizeLabel: raw.prizeLabel,
++      drawAt: raw.drawAt, inventoryId: raw.inventoryId, ...(result ? { result } : {}) };
++  }
++  return { day: value.day, status: value.status as "pending" | "delivered",
++    reward: { label: value.reward.label, credits, roles, ...(ticket ? { ticket } : {}) } };
 +}
 +
 +export async function readAdvent(guild: string, actor?: string) {
@@ -155,7 +173,7 @@ diff --git a/artifacts/api-server/tests/advent.test.ts b/artifacts/api-server/te
 new file mode 100644
 --- /dev/null
 +++ b/artifacts/api-server/tests/advent.test.ts
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,149 @@
 +import test, { after, before } from "node:test";
 +import assert from "node:assert/strict";
 +import { createHmac } from "node:crypto";
@@ -169,6 +187,7 @@ new file mode 100644
 +const nativeFetch = globalThis.fetch;
 +const calls: { url: string; init?: RequestInit }[] = [];
 +let failure = 0, wrongActor = false, wrongGuild = false, server: Server, base: string;
++let ticketFixture: Record<string, unknown> | null = null;
 +const reward = { label: "Cadeau test", credits: [{ itemTypeId: "diamants", quantity: 20 }], roles: [] };
 +function envelope() {
 +  return { schemaVersion: 1, guildId: wrongGuild ? OTHER : GUILD, fetchedAt: "2026-12-01T12:00:00Z" };
@@ -187,13 +206,14 @@ new file mode 100644
 +    if (failure) return new Response(JSON.stringify({ error: "private upstream details" }), { status: failure });
 +    if (path.endsWith("/image")) return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), { headers: { "content-type": "image/png" } });
 +    const personal = path.endsWith("/me") || path.endsWith("/open");
++    const currentReward = { ...reward, ...(ticketFixture ? { ticket: ticketFixture } : {}) };
 +    const data = path.endsWith("/open") ? {
-+      ...envelope(), discordUserId: wrongActor ? OTHER : ACTOR, alreadyClaimed: false, claim: { day: 1, status: "pending", reward },
++      ...envelope(), discordUserId: wrongActor ? OTHER : ACTOR, alreadyClaimed: false, claim: { day: 1, status: "pending", reward: currentReward },
 +    } : {
 +      ...envelope(), title: "Noël Arki", year: 2026, enabled: true, canOpenToday: true,
 +      imageVersion: "fixture", today: { year: 2026, month: 12, day: 1 },
 +      days: Array.from({ length: 24 }, (_, i) => ({ day: i + 1, state: i === 0 ? "today" : "future" })),
-+      ...(personal ? { discordUserId: wrongActor ? OTHER : ACTOR, claims: [{ day: 1, status: "pending", reward }] } : {}),
++      ...(personal ? { discordUserId: wrongActor ? OTHER : ACTOR, claims: [{ day: 1, status: "pending", reward: currentReward }] } : {}),
 +    };
 +    return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
 +  };
@@ -269,16 +289,56 @@ new file mode 100644
 +  assert.equal(response.status, 400);
 +  assert.equal(calls.length, previous);
 +});
++
++test("numbered raffle tickets and personal draw results survive proxy validation", async () => {
++  ticketFixture = {
++    raffleId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", number: 12, prizeLabel: "Pack de Noël",
++    inventoryId: "[libre] 🎫 Ticket n° 12", drawAt: "2026-12-02T08:00:00.000Z",
++    result: { winnerTicket: 12, winnerName: "Joueuse Arki", isWinner: true, delivered: true },
++  };
++  try {
++    const response = await request("/advent/me");
++    assert.equal(response.status, 200);
++    assert.deepEqual((await response.json()).claims[0].reward.ticket, ticketFixture);
++    const opened = await request("/advent/open", opening());
++    assert.equal(opened.status, 200);
++    assert.equal((await opened.json()).claim.reward.ticket.number, 12);
++    const publicResponse = await request("/advent", {}, false);
++    assert.equal((await publicResponse.json()).claims, undefined);
++  } finally { ticketFixture = null; }
++});
++
++test("malformed raffle ticket numbers and draw results fail closed", async () => {
++  const valid = {
++    raffleId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", number: 1, prizeLabel: "Lot",
++    inventoryId: "[libre] ticket", drawAt: "2026-12-02T08:00:00.000Z",
++  };
++  try {
++    for (const changed of [
++      { number: 0 }, { raffleId: "not-an-id" }, { drawAt: "invalid" },
++      { result: { winnerTicket: 1, winnerName: "Name", isWinner: "yes", delivered: true } },
++    ]) {
++      ticketFixture = { ...valid, ...changed };
++      assert.equal((await request("/advent/me")).status, 503);
++    }
++  } finally { ticketFixture = null; }
++});
 diff --git a/artifacts/arki-tribes/src/lib/advent.ts b/artifacts/arki-tribes/src/lib/advent.ts
 new file mode 100644
 --- /dev/null
 +++ b/artifacts/arki-tribes/src/lib/advent.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,68 @@
 +import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 +
 +export type AdventClaim = {
 +  day: number; status: "pending" | "delivered";
-+  reward: { label: string; credits: { itemTypeId: string; quantity: number }[]; roles: string[] };
++  reward: {
++    label: string; credits: { itemTypeId: string; quantity: number }[]; roles: string[];
++    ticket?: {
++      raffleId: string; number: number; prizeLabel: string; drawAt: string; inventoryId: string;
++      result?: { winnerTicket: number; winnerName: string | null; isWinner: boolean; delivered: boolean };
++    };
++  };
 +};
 +export type AdventState = {
 +  schemaVersion: number; guildId: string; fetchedAt: string;
@@ -340,7 +400,7 @@ diff --git a/artifacts/arki-tribes/src/components/advent-calendar.tsx b/artifact
 new file mode 100644
 --- /dev/null
 +++ b/artifacts/arki-tribes/src/components/advent-calendar.tsx
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,192 @@
 +import { useState } from "react";
 +import { Link } from "wouter";
 +import { Gift, RefreshCw, Clock, Check, X } from "lucide-react";
@@ -350,19 +410,51 @@ new file mode 100644
 +
 +const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 +
-+function RewardDetail({ claim }: { claim: AdventClaim }) {
++type Ticket = NonNullable<AdventClaim["reward"]["ticket"]>;
++
++function drawText(t: Ticket, claimDay: number, today: AdventState["today"]): string {
++  const at = new Date(t.drawAt);
++  if (isNaN(at.getTime())) return "le lendemain à 09:00 (heure de Paris)";
++  const fmt = at.toLocaleString("fr-FR", { timeZone: "Europe/Paris", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
++  const isToday = today.year === at.getUTCFullYear() && today.month === 12 && today.day === claimDay;
++  return isToday ? `demain matin à 09:00, heure de Paris (${fmt})` : `le ${fmt} (heure de Paris)`;
++}
++
++function TicketInfo({ claim, today, compact }: { claim: AdventClaim; today: AdventState["today"]; compact?: boolean }) {
++  const t = claim.reward.ticket;
++  if (!t) return null;
++  const r = t.result;
++  return (
++    <div className={`adv-ticket${compact ? " adv-ticket-sm" : ""}`} data-testid={`ticket-advent-${claim.day}`}>
++      <p className="adv-ticket-num"><span aria-hidden="true">🎫</span> Ticket n° {t.number}</p>
++      <p className="adv-ticket-prize">Tirage au sort : {t.prizeLabel}</p>
++      {!r ? (
++        <p className="adv-note">Ce ticket vous fait participer, il ne garantit pas le lot. Tirage {drawText(t, claim.day, today)}.</p>
++      ) : r.isWinner ? (
++        <p className="adv-ticket-res adv-win" role="status">Votre ticket n° {t.number} a été tiré : vous gagnez « {t.prizeLabel} ». {r.delivered ? "Lot livré dans votre inventaire." : "Livraison du lot en attente dans votre inventaire."}</p>
++      ) : (
++        <p className="adv-ticket-res" role="status">Ticket gagnant : n° {r.winnerTicket}{r.winnerName ? ` (${r.winnerName})` : ""}. Pas cette fois pour votre n° {t.number}, vous restez éligible aux prochains tirages.</p>
++      )}
++    </div>
++  );
++}
++
++function RewardDetail({ claim, today }: { claim: AdventClaim; today: AdventState["today"] }) {
 +  const { reward } = claim;
++  const credits = reward.credits.filter(c => c.itemTypeId !== reward.ticket?.inventoryId);
++  const ticketOnly = !!reward.ticket && credits.length === 0 && reward.roles.length === 0;
 +  return (
 +    <div className="adv-reward">
 +      <p className="adv-reward-label">{reward.label}</p>
-+      {(reward.credits.length > 0 || reward.roles.length > 0) && (
++      {(credits.length > 0 || reward.roles.length > 0) && (
 +        <ul className="adv-reward-list">
-+          {reward.credits.map((c) => <li key={c.itemTypeId}>{c.quantity} × {c.itemTypeId}</li>)}
++          {credits.map((c) => <li key={c.itemTypeId}>{c.quantity} × {c.itemTypeId}</li>)}
 +          {reward.roles.map((r) => <li key={r}>Rôle : {r}</li>)}
 +        </ul>
 +      )}
++      <TicketInfo claim={claim} today={today} />
 +      <p className={`adv-status adv-${claim.status}`} role="status">
-+        {claim.status === "delivered" ? <><Check className="h-4 w-4" aria-hidden="true" /> Cadeau distribué</> :
++        {claim.status === "delivered" ? <><Check className="h-4 w-4" aria-hidden="true" /> {ticketOnly ? "Ticket ajouté à votre inventaire" : "Cadeau distribué"}</> :
 +          <><Clock className="h-4 w-4" aria-hidden="true" /> Ouverture enregistrée. Livraison par le bot en cours (jusqu’à 30 secondes environ), inutile de recliquer.</>}
 +      </p>
 +    </div>
@@ -397,7 +489,7 @@ new file mode 100644
 +          <h3 className="adv-h3">{result?.alreadyClaimed ? "Case déjà ouverte" : "Votre cadeau du jour"}</h3>
 +          {result?.alreadyClaimed && <p className="adv-note">Vous aviez déjà ouvert cette case, sur le site ou sur Discord. Un seul cadeau par jour.</p>}
 +          {current && !result && <p className="adv-note">Cette case a déjà été ouverte sur le site ou sur Discord. Un seul cadeau par jour.</p>}
-+          <RewardDetail claim={shown} />
++          <RewardDetail claim={shown} today={data.today} />
 +        </>
 +      ) : !userId ? (
 +        <p className="adv-note">Connectez-vous avec Discord pour ouvrir votre case. <Link href="/connexion" className="underline text-[#ffd27a]" data-testid="link-advent-login">Se connecter</Link></p>
@@ -471,17 +563,27 @@ new file mode 100644
 +                  {d.days.filter((x) => x.state === "past").map((x) => {
 +                    const c = d.claims?.find((cl) => cl.day === x.day);
 +                    const st = c ? c.status : "lost";
++                    const tk = c?.reward.ticket ? `, ticket n° ${c.reward.ticket.number}` : "";
 +                    const label = st === "delivered" ? "livré" : st === "pending" ? "livraison en cours" : "non ouverte, perdue";
 +                    return (
 +                      <li key={x.day} className={`adv-day adv-${st}`} title={c?.reward.label}>
 +                        <span className="adv-num">{String(x.day).padStart(2, "0")}</span>
 +                        {st === "delivered" ? <Check className="h-3 w-3" aria-hidden="true" /> : st === "pending" ? <Clock className="h-3 w-3" aria-hidden="true" /> : <X className="h-3 w-3" aria-hidden="true" />}
-+                        <span className="sr-only">Case {x.day} : {label}{c ? `, ${c.reward.label}` : ""}</span>
++                        {c?.reward.ticket && <span className="adv-day-tk">n°{c.reward.ticket.number}</span>}
++                        <span className="sr-only">Case {x.day} : {label}{c ? `, ${c.reward.label}` : ""}{tk}</span>
 +                      </li>
 +                    );
 +                  })}
 +                </ul>
 +                <p className="text-xs text-[#d9c9a8] mt-2">Livré · en cours · perdue (aucun rattrapage)</p>
++                {d.claims?.some((c) => c.reward.ticket && c.day !== d.today.day) && (
++                  <div className="adv-tickets">
++                    <h4 className="adv-h4">Vos tickets de tirage</h4>
++                    {d.claims.filter((c) => c.reward.ticket && c.day !== d.today.day).sort((a, b) => b.day - a.day).map((c) => (
++                      <div key={c.day} className="adv-ticket-row"><span className="adv-num">Case {c.day}</span><TicketInfo claim={c} today={d.today} compact /></div>
++                    ))}
++                  </div>
++                )}
 +              </div>
 +            )}
 +            {q.isFetching && <p className="sr-only" role="status">Mise à jour du calendrier…</p>}
@@ -495,7 +597,7 @@ diff --git a/artifacts/arki-tribes/src/components/advent-calendar.css b/artifact
 new file mode 100644
 --- /dev/null
 +++ b/artifacts/arki-tribes/src/components/advent-calendar.css
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,40 @@
 +.adv{position:relative;border-radius:22px;padding:clamp(1rem,3vw,2rem);border:1px solid rgba(230,184,92,.35);background:radial-gradient(40rem 20rem at 85% 0%,rgba(123,28,52,.45),transparent),radial-gradient(30rem 20rem at 0% 100%,rgba(18,84,72,.4),transparent),rgba(14,18,38,.9);box-shadow:0 20px 60px rgba(2,5,12,.45)}
 +.adv-head{margin-bottom:1.25rem}
 +.adv .eyebrow{color:#ffd27a}
@@ -526,6 +628,16 @@ new file mode 100644
 +.adv-day.adv-delivered{border-color:rgba(142,232,184,.5);color:#8ee8b8;background:rgba(18,84,72,.35)}
 +.adv-day.adv-pending{border-color:rgba(255,210,122,.55);color:#ffd27a;background:rgba(120,80,20,.3)}
 +.adv-day.adv-lost{border-color:rgba(200,160,170,.25);color:#a898a4;text-decoration:line-through}
++
++.adv-ticket{display:grid;gap:.35rem;padding:.8rem 1rem;border-radius:10px;border:1px dashed rgba(255,210,122,.7);background:rgba(20,16,40,.55)}
++.adv-ticket-num{font-family:var(--app-font-mono);font-weight:800;font-size:1.05rem;color:#ffd27a}
++.adv-ticket-prize{font-size:.88rem;color:#fff1d0}
++.adv-ticket-res{font-size:.85rem;color:#e8dcc4}
++.adv-ticket-res.adv-win{color:#8ee8b8;font-weight:700}
++.adv-ticket-sm{padding:.6rem .75rem}.adv-ticket-sm .adv-ticket-num{font-size:.9rem}
++.adv-tickets{display:grid;gap:.5rem;margin-top:.75rem}
++.adv-ticket-row{display:grid;gap:.3rem}
++.adv-day-tk{font-size:.7rem;opacity:.85}
 diff --git a/artifacts/api-server/src/routes/tribes.ts b/artifacts/api-server/src/routes/tribes.ts
 --- a/artifacts/api-server/src/routes/tribes.ts
 +++ b/artifacts/api-server/src/routes/tribes.ts

@@ -16,6 +16,11 @@ function midnightAfter(year, day) {
   return new Date(Date.UTC(year, 11, day + 1) - 3600000).toISOString();
 }
 
+function raffleDrawAt(year, day) {
+  // Advent and its next-day draws are in December, when Paris is UTC+1.
+  return new Date(Date.UTC(year, 11, day + 1, 8)).toISOString();
+}
+
 function defaultConfig(date = new Date()) {
   return {
     revision: 0, year: parisDate(date).year, enabled: false, guildId: '', channelId: '',
@@ -75,12 +80,22 @@ function compileReward(reward, catalog) {
     if (typeof id !== 'string' || !DISCORD_ID.test(id)) throw new Error('Identifiant du rôle invalide.');
     return id;
   }))];
-  if (!credits.size && !roles.length) throw new Error('Chaque cadeau doit contenir au moins un objet ou un rôle.');
+  let raffle;
+  if (reward.raffle != null) {
+    if (typeof reward.raffle !== 'object' || reward.raffle.raffle) throw new Error('Lot de tombola invalide.');
+    const prize = compileReward({
+      id: 'prize', label: reward.raffle.label, entries: reward.raffle.entries, roles: [], weight: 1,
+    }, catalog);
+    if (!prize.credits.length) throw new Error('Le lot de tombola doit contenir des objets d’inventaire.');
+    raffle = { label: prize.label, entries: prize.entries, credits: prize.credits };
+  }
+  if (!credits.size && !roles.length && !raffle) throw new Error('Chaque cadeau doit contenir au moins un objet, un rôle ou un ticket de tombola.');
   return {
     id: typeof reward.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(reward.id) ? reward.id : randomUUID(),
     label: text(reward.label, 150, 'Nom du cadeau'),
     weight: integer(reward.weight ?? 1, 1, 1000000, 'Poids du tirage'),
     entries, roles, credits: [...credits].map(([itemTypeId, quantity]) => ({ itemTypeId, quantity })),
+    ...(raffle ? { raffle } : {}),
   };
 }
 
@@ -109,7 +124,9 @@ function validateConfig(input, catalog) {
     if (day.rewards.length && (day.mode === 'common' ? day.rewards.length !== 1 : day.rewards.length < 2)) {
       throw new Error(`Jour ${number} : un cadeau commun, ou au moins deux cadeaux pour un tirage individuel.`);
     }
-    return { day: number, mode: day.mode, rewards: day.rewards.map(reward => compileReward(reward, catalog)) };
+    const rewards = day.rewards.map(reward => compileReward(reward, catalog));
+    if (new Set(rewards.map(reward => reward.id)).size !== rewards.length) throw new Error(`Jour ${number} : identifiants de cadeaux en double.`);
+    return { day: number, mode: day.mode, rewards };
   }).sort((a, b) => a.day - b.day);
   return config;
 }
@@ -137,4 +154,4 @@ function assertToday(config, expectedYear, date = new Date()) {
   return today;
 }
 
-module.exports = { TIME_ZONE, DISCORD_ID, parisDate, midnightAfter, defaultConfig, validateConfig, chooseReward, assertToday };
+module.exports = { TIME_ZONE, DISCORD_ID, parisDate, midnightAfter, raffleDrawAt, defaultConfig, validateConfig, chooseReward, assertToday };

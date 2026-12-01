@@ -15,7 +15,7 @@
   }
 
   var config = null, catalog = { items: [], packs: [], roles: [], channels: [], guildId: '' };
-  var claims = [], publication = {}, serverDate = null;
+  var claims = [], raffles = [], publication = {}, serverDate = null;
   var selected = 1, dirty = false, saving = false, pollTimer = null;
   var KIND = { item: 'Objet inventaire', pack: 'Pack spécial', libre: 'Objet libre' };
 
@@ -48,7 +48,7 @@
     for (var d = 1; d <= 24; d++) {
       var f = (cfg.days || []).find(function (x) { return Number(x.day) === d; }) || {};
       days.push({ day: d, mode: f.mode === 'random' ? 'random' : 'common', rewards: (f.rewards || []).map(function (r) {
-        return { id: r.id || uid(), label: r.label || '', weight: Number(r.weight) || 1, entries: (r.entries || []).map(function (e) { return Object.assign({}, e); }), roles: (r.roles || []).map(String) };
+        return { id: r.id || uid(), label: r.label || '', weight: Number(r.weight) || 1, entries: (r.entries || []).map(function (e) { return Object.assign({}, e); }), roles: (r.roles || []).map(String), raffle: r.raffle ? { label: r.raffle.label || '', entries: (r.raffle.entries || []).map(function (e) { return Object.assign({}, e); }) } : null };
       }) });
     }
     return { revision: cfg.revision || 0, year: cfg.year || new Date().getFullYear(), enabled: !!cfg.enabled, guildId: cfg.guildId || '', channelId: cfg.channelId || '', title: cfg.title || '', message: cfg.message || '', days: days };
@@ -60,7 +60,17 @@
     for (var i = 0; i < day.rewards.length; i++) {
       var r = day.rewards[i];
       if (!r.label.trim()) return 'Une récompense n’a pas de nom.';
-      if (!r.entries.length && !r.roles.length) return '« ' + r.label + ' » ne contient rien.';
+      if (r.raffle) {
+        if (!r.raffle.label.trim()) return 'Le lot à gagner de « ' + r.label + ' » n’a pas de nom.';
+        if (!r.raffle.entries.length) return 'Le lot à gagner de « ' + r.label + ' » ne contient aucun objet.';
+        for (var k = 0; k < r.raffle.entries.length; k++) {
+          var pe = r.raffle.entries[k];
+          if (!(pe.quantity >= 1)) return 'Quantité invalide dans le lot de « ' + r.label + ' ».';
+          if ((pe.kind === 'item' || pe.kind === 'pack') && !pe.itemId) return 'Choisis un élément du catalogue dans le lot de « ' + r.label + ' ».';
+          if (pe.kind === 'libre' && !(pe.name || '').trim()) return 'Objet libre sans nom dans le lot de « ' + r.label + ' ».';
+        }
+      }
+      if (!r.entries.length && !r.roles.length && !r.raffle) return '« ' + r.label + ' » ne contient rien.';
       if (day.mode === 'random' && !(r.weight > 0)) return 'Chaque poids doit être supérieur à 0.';
       for (var j = 0; j < r.entries.length; j++) {
         var e = r.entries[j];
@@ -159,7 +169,7 @@
   });
   $('av-add-reward').addEventListener('click', function () {
     var day = current();
-    day.rewards.push({ id: uid(), label: 'Récompense ' + (day.rewards.length + 1), weight: 1, entries: [], roles: [] });
+    day.rewards.push({ id: uid(), label: 'Récompense ' + (day.rewards.length + 1), weight: 1, entries: [], roles: [], raffle: null });
     markDirty(); renderEditor(); renderGrid();
     var inputs = $('av-rewards').querySelectorAll('.av-reward-label'); if (inputs.length) inputs[inputs.length - 1].focus();
   });
@@ -201,7 +211,32 @@
 
     return el('article', { class: 'av-reward' }, [head,
       el('span', { class: 'av-sub', text: 'Objets du lot' }), entries, addEntry,
-      el('span', { class: 'av-sub', text: 'Rôles temporaires — expirent à minuit (Paris)' }), roles, roleAdd]);
+      el('span', { class: 'av-sub', text: 'Rôles temporaires — expirent à minuit (Paris)' }), roles, roleAdd, raffleBlock(r)]);
+  }
+
+  function raffleBlock(r) {
+    var refresh = function () { markDirty(); renderGrid(); };
+    var box = el('div', { class: 'av-raffle' + (r.raffle ? ' on' : '') });
+    var toggle = el('label', { class: 'av-switch' }, [el('input', { type: 'checkbox', checked: !!r.raffle, onchange: function (e) {
+      if (e.target.checked) r.raffle = { label: '', entries: [] };
+      else if (r.raffle && (r.raffle.label || r.raffle.entries.length) && !confirm('Retirer le tirage au sort et son lot ?')) { e.target.checked = true; return; }
+      else r.raffle = null;
+      refresh(); renderEditor(); } }), el('span', { text: 'Ticket de tirage au sort' })]);
+    box.append(toggle);
+    if (!r.raffle) { box.append(el('p', { class: 'av-note', text: 'Optionnel : chaque ouverture réelle reçoit un ticket numéroté pour un lot tiré le lendemain à 9 h (Paris).' })); return box; }
+    var rf = r.raffle;
+    box.append(el('label', {}, [document.createTextNode('Nom du lot à gagner'), el('input', { type: 'text', maxlength: '100', placeholder: 'Ex. : Giganotosaure 150 lvl', value: rf.label, oninput: function (e) { rf.label = e.target.value; refresh(); } })]));
+    var list = el('div', { class: 'av-entries' });
+    rf.entries.forEach(function (e, j) { list.append(entryRow(rf, e, j)); });
+    if (!rf.entries.length) list.append(el('p', { class: 'av-note', text: 'Aucun objet dans le lot : ajoute au moins un contenu d’inventaire.' }));
+    box.append(el('span', { class: 'av-sub', text: 'Contenu du lot (inventaire uniquement)' }), list,
+      el('div', { class: 'av-row-actions' }, ['item', 'pack', 'libre'].map(function (k) {
+        return el('button', { type: 'button', class: 'av-btn', text: '+ ' + KIND[k], onclick: function () {
+          rf.entries.push(k === 'libre' ? { kind: k, name: '', quantity: 1 } : { kind: k, itemId: '', quantity: 1 }); refresh(); renderEditor(); } });
+      })),
+      el('p', { class: 'av-note', text: 'Un ticket par ouverture réelle, numéroté à partir de 1 pour ce jour. Tirage automatique le lendemain à 09:00 (Paris), y compris du 24 au 25. Les gagnants précédents restent éligibles.' }));
+    if (!r.entries.length && !r.roles.length) box.append(el('p', { class: 'av-note', text: 'Le ticket sera enregistré dans l’inventaire ; seul le gagnant recevra le lot après le tirage.' }));
+    return box;
   }
 
   function entryRow(r, e, j) {
@@ -234,6 +269,7 @@
       box.append(el('strong', { text: 'Simulation — rien n’a été crédité : ' + (rw.label || 'sans nom') }));
       (rw.credits || []).forEach(function (c) { box.append(el('div', { text: (nameOf(catalog.items, c.itemTypeId) || c.itemTypeId) + ' × ' + c.quantity })); });
       (rw.roles || []).forEach(function (id) { box.append(el('div', { text: 'Rôle ' + (nameOf(catalog.roles, id) || id) + ' jusqu’à minuit' })); });
+      if (rw.raffle || rw.ticket) box.append(el('div', { text: 'Ticket 🎫 simulé pour « ' + ((rw.raffle || rw.ticket).label || (rw.ticket || {}).prizeLabel || 'lot') + ' » : aucun numéro attribué.' }));
       if (!(rw.credits || []).length && !(rw.roles || []).length) box.append(el('div', { text: 'Aucun crédit d’inventaire ni rôle (objets libres ou packs gérés à part).' }));
       if (dirty) box.append(el('p', { class: 'av-note', text: 'Basé sur la version enregistrée, pas sur tes modifications en cours.' }));
     } catch (err) { box.className = 'av-sim error'; box.textContent = 'Simulation impossible : ' + err.message; }
@@ -279,9 +315,34 @@
     rows.forEach(function (c) {
       var bad = /error|fail/.test(c.status) || !!c.role_error;
       body.append(el('tr', {}, [el('td', { text: fmtDate(c.created_at) }), el('td', { text: String(c.day) }), el('td', { text: String(c.user_id) }),
-        el('td', { text: (c.reward && c.reward.label) || '—' }),
+        el('td', {}, [document.createTextNode((c.reward && c.reward.label) || '—'), ticketCell(c)]),
         el('td', {}, [el('span', { class: 'av-status ' + (bad ? 'st-err' : /pend/.test(c.status) ? 'st-wait' : 'st-ok'), text: CLAIM[c.status] || c.status }), c.error ? el('small', { text: c.error }) : null,
           c.role_error ? el('small', { text: 'Rôle expiré, retrait à reprendre : ' + c.role_error }) : null])]));
+    });
+  }
+  function ticketCell(c) {
+    var t = c.reward && c.reward.ticket; if (!t) return null;
+    var rf = raffles.find(function (x) { return String(x.id) === String(t.raffleId); });
+    var txt = '🎫 n° ' + t.number + ' — ' + (t.prizeLabel || 'lot');
+    if (rf && rf.winner_ticket != null) txt += Number(rf.winner_ticket) === Number(t.number) ? ' · gagnant' : ' · non gagnant';
+    else txt += ' · tirage ' + fmtDate(t.drawAt);
+    return el('span', { class: 'av-ticket', text: txt });
+  }
+  var RSTATUS = { open: ['Tickets ouverts', 'st-wait'], drawn: ['Tiré, livraison en attente', 'st-wait'], delivered: ['Livré', 'st-ok'], empty: ['Aucun ticket', 'st-none'] };
+  var ANN = { pending: 'Annonce en attente', sending: 'Annonce à vérifier (envoi incertain)', published: 'Annonce publiée' };
+  function renderRaffles() {
+    var box = $('av-raffles'); if (!box) return; box.textContent = '';
+    if (!raffles.length) { box.append(el('p', { class: 'av-empty', text: 'Aucun tirage pour l’instant. Les tirages apparaissent dès la première ouverture d’un cadeau avec ticket.' })); return; }
+    raffles.slice().sort(function (a, b) { return b.day - a.day; }).forEach(function (rf) {
+      var s = RSTATUS[rf.status] || [rf.status, 'st-none'];
+      var won = rf.winner_ticket != null;
+      var lines = [el('div', { class: 'av-raffle-top' }, [el('b', { text: rf.day + ' déc. ' + rf.year + ' — ' + ((rf.prize && rf.prize.label) || 'Lot') }), el('span', { class: 'av-status ' + s[1], text: s[0] })]),
+        el('div', { class: 'av-note', text: rf.ticket_count + ' ticket(s) · tirage ' + (rf.status === 'open' ? 'prévu le ' : 'du ') + fmtDate(rf.draw_at) })];
+      if (won) lines.push(el('div', { text: 'Ticket gagnant 🎫 n° ' + rf.winner_ticket + ' — ' + (rf.winner_name || rf.winner_user_id || 'joueur inconnu') }));
+      if (rf.status === 'drawn') lines.push(el('div', { class: 'st-wait', text: 'Lot pas encore confirmé dans l’inventaire du gagnant.' }));
+      if (won || rf.status === 'delivered') lines.push(el('div', { class: rf.announcement_status === 'published' ? 'st-ok' : 'st-wait', text: ANN[rf.announcement_status] || 'Annonce : ' + (rf.announcement_status || 'inconnue') }));
+      if (rf.error) lines.push(el('small', { class: 'st-err', text: rf.error }));
+      box.append(el('article', { class: 'av-raffle-card' }, lines));
     });
   }
   $('av-claims-day').addEventListener('change', renderClaims);
@@ -289,9 +350,9 @@
 
   /* ---------- state / save ---------- */
   function applyMeta(data) {
-    claims = data.claims || []; publication = data.publication || {}; serverDate = data.serverDate || null;
+    claims = data.claims || []; raffles = data.raffles || []; publication = data.publication || {}; serverDate = data.serverDate || null;
     $('av-server-date').textContent = serverDate ? 'Serveur : ' + serverDate.day + '/' + serverDate.month + '/' + serverDate.year : 'Date serveur inconnue';
-    renderClaims(); renderPublication();
+    renderClaims(); renderPublication(); renderRaffles();
   }
   function setRevision() { $('av-revision').textContent = 'Révision ' + config.revision; }
 

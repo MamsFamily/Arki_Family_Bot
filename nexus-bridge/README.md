@@ -67,6 +67,24 @@ restent `no-store`.
 - Le jour et l’éligibilité sont calculés côté serveur, heure de Paris.
   Les jours passés restent perdus et une page restée ouverte ne peut pas
   consommer accidentellement la case du lendemain.
+- Une case avec tombola fournit `reward.ticket` : numéro, identifiant de
+  tombola, nom du lot, date du tirage et objet-ticket d’inventaire. Les numéros
+  commencent à 1 pour chaque tombola (jour et lot), pas pour chaque joueur.
+  Le numéro et l’inscription sont enregistrés dans la même transaction que
+  l’ouverture. Site et Discord ne peuvent pas créer deux tickets pour une case.
+- Le tirage est automatique le lendemain à **9 h Europe/Paris**, y compris
+  le 25 décembre pour les tickets du 24. Il reprend après une interruption du
+  bot sans changer un gagnant déjà enregistré. Un gagnant reste éligible aux
+  tombolas suivantes. Le lot est un contenu d’inventaire configuré par le staff,
+  pas un simple libellé ; objets, packs développés et objets libres sont crédités
+  une seule fois, comme les cadeaux ordinaires.
+- L’état personnel peut compléter `reward.ticket.result` avec le numéro et le
+  nom du gagnant, `isWinner` et l’état réel de livraison. Les listes de
+  participants et les lots des futures cases ne sont pas exposés publiquement.
+  Le bot annonce le résultat dans le salon de publication ; un envoi Discord
+  incertain est vérifié dans l’historique plutôt que renvoyé à l’aveugle.
+- Le Dashboard permet de configurer le lot et de suivre les numéros gagnants,
+  les livraisons et les erreurs. La simulation ne crée aucun ticket réel ni gain.
 
 ## Intégration dans le vrai projet Nexus
 
@@ -85,6 +103,11 @@ manuellement plutôt que remplacer les pages ou les routes existantes.
 Le patch ajoute les fichiers de calendrier et ses tests ; les seuls changements
 de fichiers existants concernent le montage du routeur, le composant d’accueil
 et l’inclusion des tests.
+
+Si le vrai Nexus possède déjà une version du calendrier, ne pas réappliquer le
+patch complet comme une nouvelle installation. Utiliser les fichiers du patch
+comme référence pour intégrer la prise en charge des tickets et résultats dans
+son code actuel, en conservant ses personnalisations visuelles et de session.
 
 Vérifier avec Node.js >=22.16 :
 `pnpm --filter @workspace/api-server test`,

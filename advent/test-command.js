@@ -67,7 +67,8 @@ function createAdventTestHandler({ readConfig, render = renderCalendar, settings
     const reward = session.result;
     const credits = reward.credits.map(item => `${item.quantity} × ${item.itemTypeId}`).join('\n');
     const roles = reward.roles.map(id => `<@&${id}> — jusqu’à minuit Paris (simulation uniquement)`).join('\n');
-    const detail = `${repeated ? 'Tu as déjà testé' : 'Tu viens d’ouvrir'} la case ${session.day} !\n**${reward.label}**\n${credits}\n${roles}`.trim();
+    const raffle = reward.raffle ? `\n🎫 Ticket simulé pour le lot **${reward.raffle.label}**. Tirage prévu le lendemain à 9 h, heure de Paris. Aucun numéro réel attribué et aucune inscription à la tombola.` : '';
+    const detail = `${repeated ? 'Tu as déjà testé' : 'Tu viens d’ouvrir'} la case ${session.day} !\n**${reward.label}**${raffle}\n${credits}\n${roles}`.trim();
     await interaction.editReply({
       content: '**SIMULATION — AUCUN GAIN DISTRIBUÉ**\n' + detail.slice(0, 1700) +
         '\n\nAucun objet ni rôle attribué. Ton ouverture réelle reste disponible.' +

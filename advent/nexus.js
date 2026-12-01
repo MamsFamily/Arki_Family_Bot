@@ -13,6 +13,10 @@ function playerClaim(claim) {
       label: claim.reward.label,
       credits: claim.reward.credits.map(({ itemTypeId, quantity }) => ({ itemTypeId, quantity })),
       roles: [...claim.reward.roles],
+      ...(claim.reward.ticket ? { ticket: {
+        ...claim.reward.ticket,
+        ...(claim.raffle_result ? { result: claim.raffle_result } : {}),
+      } } : {}),
     },
   };
 }
