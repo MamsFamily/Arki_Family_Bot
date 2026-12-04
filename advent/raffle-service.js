@@ -18,13 +18,17 @@ function createRaffleService({ repository, inventory, discord, now = () => new D
         `Tombola du calendrier ${raffle.year} — ${raffle.day} décembre — ticket n° ${raffle.winner_ticket} — ${raffle.prize.label}`,
         { idempotencyKey: `advent-raffle:${raffle.id}` },
       );
+    }
+    if (!raffle.inventory_cleaned_at) {
       const ticketIds = await store.ticketInventoryIds(raffle.id);
       if (ticketIds.length !== Number(raffle.ticket_count) || ticketIds.some(id => typeof id !== 'string' || !id)) {
         throw new Error('La liste des tickets ne correspond pas à cette tombola. Nettoyage interrompu.');
       }
       await inventory.removeInventoryItems(ticketIds);
-      raffle = await store.update(raffle.id, { status: 'delivered', error: null });
     }
+    raffle = await store.update(raffle.id, {
+      status: 'delivered', inventory_cleaned_at: raffle.inventory_cleaned_at || now().toISOString(), error: null,
+    });
     if (!raffle.winner_name) {
       const name = await discord.raffleWinnerName(raffle.guild_id, raffle.winner_user_id);
       raffle = await store.update(raffle.id, { winner_name: name });

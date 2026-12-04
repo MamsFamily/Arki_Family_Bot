@@ -9,10 +9,11 @@ const RAFFLE_SCHEMA = `
     prize JSONB NOT NULL, draw_at TIMESTAMPTZ NOT NULL, ticket_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'open', winner_ticket INTEGER, winner_user_id TEXT, winner_name TEXT,
     announcement_status TEXT NOT NULL DEFAULT 'pending', announcement_id TEXT,
-    announcement_started_at TIMESTAMPTZ, error TEXT,
+    announcement_started_at TIMESTAMPTZ, inventory_cleaned_at TIMESTAMPTZ, error TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(year,day,guild_id,reward_id)
   );
+  ALTER TABLE arki_advent_raffles ADD COLUMN IF NOT EXISTS inventory_cleaned_at TIMESTAMPTZ;
   CREATE TABLE IF NOT EXISTS arki_advent_raffle_tickets (
     raffle_id UUID NOT NULL REFERENCES arki_advent_raffles(id),
     claim_id UUID NOT NULL UNIQUE REFERENCES arki_advent_claims(id),
@@ -57,7 +58,8 @@ class RaffleRepository {
   async due(date) {
     return (await this.db.query(
       `SELECT * FROM arki_advent_raffles WHERE draw_at <= $1 AND status <> 'empty'
-       AND (status <> 'delivered' OR announcement_status <> 'published') ORDER BY draw_at,id LIMIT 30`, [date],
+       AND (status <> 'delivered' OR announcement_status <> 'published' OR inventory_cleaned_at IS NULL)
+       ORDER BY draw_at,id LIMIT 30`, [date],
     )).rows;
   }
   async ticketInventoryIds(raffleId) {
@@ -88,7 +90,7 @@ class RaffleRepository {
     return this.update(raffle.id, { status: 'drawn', winner_ticket: ticket.number, winner_user_id: ticket.user_id, error: null });
   }
   async update(id, patch) {
-    const allowed = new Set(['status', 'winner_ticket', 'winner_user_id', 'winner_name', 'channel_id',
+    const allowed = new Set(['status', 'winner_ticket', 'winner_user_id', 'winner_name', 'channel_id', 'inventory_cleaned_at',
       'announcement_status', 'announcement_id', 'announcement_started_at', 'error']);
     const entries = Object.entries(patch);
     if (!entries.length || entries.some(([key]) => !allowed.has(key))) throw new Error('Mise à jour de tombola invalide.');

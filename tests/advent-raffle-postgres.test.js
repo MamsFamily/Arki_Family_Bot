@@ -208,6 +208,35 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     assert.equal((await balances(OTHER))[other], undefined);
     assert.equal(rolls, 1);
   });
+  await t.test('a previously delivered raffle is cleaned on restart without re-crediting its existing prize', async () => {
+    await reset();
+    const winner = (await open()).claim.reward.ticket.inventoryId;
+    const loser = (await open(OTHER)).claim.reward.ticket.inventoryId;
+    const [raffle] = await summaries();
+    await inventory.applyInventoryCredits(USER, [{ itemTypeId: 'diamants', quantity: 10 }], 'legacy', 'Ancien lot livré', {
+      idempotencyKey: `advent-raffle:${raffle.id}`,
+    });
+    await pool.query(
+      `UPDATE arki_advent_raffles SET status='delivered',winner_ticket=1,winner_user_id=$2,
+       winner_name='Joueuse Arki',announcement_status='published',announcement_id='existing-message'
+       WHERE id=$1`,
+      [raffle.id, USER],
+    );
+    current = new Date('2026-12-02T08:00:00Z');
+
+    await lottery().resume();
+
+    const [cleaned] = await summaries();
+    assert.equal(cleaned.status, 'delivered');
+    assert.ok(cleaned.inventory_cleaned_at);
+    assert.equal((await balances(USER))[winner], undefined);
+    assert.equal((await balances(OTHER))[loser], undefined);
+    assert.equal((await balances(USER)).diamants, 10);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], undefined);
+    assert.equal((await transactions()).some(tx => [winner, loser].includes(tx.itemTypeId)), false);
+    assert.equal(rolls, 0);
+    assert.equal(announcements.size, 0);
+  });
   await t.test('a lost Discord response is recovered from the identified announcement without a second send', async () => {
     await reset();
     await open();
