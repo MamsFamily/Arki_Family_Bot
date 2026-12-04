@@ -60,6 +60,15 @@ class RaffleRepository {
        AND (status <> 'delivered' OR announcement_status <> 'published') ORDER BY draw_at,id LIMIT 30`, [date],
     )).rows;
   }
+  async ticketInventoryIds(raffleId) {
+    return (await this.db.query(
+      `SELECT c.reward->'ticket'->>'inventoryId' AS inventory_id
+       FROM arki_advent_raffle_tickets t
+       JOIN arki_advent_claims c ON c.id=t.claim_id
+       WHERE t.raffle_id=$1 ORDER BY t.number`,
+      [raffleId],
+    )).rows.map(row => row.inventory_id);
+  }
   async summary(year, guild) {
     return (await this.db.query(
       'SELECT * FROM arki_advent_raffles WHERE year=$1 AND guild_id=$2 ORDER BY day DESC,id LIMIT 100', [year, guild],

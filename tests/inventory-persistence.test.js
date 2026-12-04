@@ -273,6 +273,38 @@ test('remove, set, and reset mutate latest PostgreSQL state rather than cached s
   assert.equal(harness.data('inventory_transactions').length, 4);
 });
 
+test('raffle cleanup removes only matching item balances and inventory history atomically', async () => {
+  const ticket = '[libre] 🎫 Ticket tombola 1';
+  const otherTicket = '[libre] 🎫 Ticket tombola 2';
+  const harness = createPostgresHarness({
+    ...initialData(),
+    inventory_data: {
+      player: { [ticket]: 1, ore: 10 },
+      transferred: { [ticket]: 1, [otherTicket]: 1 },
+    },
+    inventory_transactions: [
+      { playerId: 'player', itemTypeId: ticket, quantity: 1, reason: 'Calendrier' },
+      { playerId: 'transferred', itemTypeId: ticket, quantity: 1, reason: 'Transfert' },
+      { playerId: 'transferred', itemTypeId: otherTicket, quantity: 1, reason: 'Calendrier' },
+      { playerId: 'player', itemTypeId: 'ore', quantity: 3, reason: 'Cadeau ordinaire' },
+    ],
+  });
+  const { manager } = await loadManager(harness);
+
+  const result = await manager.removeInventoryItems([ticket]);
+
+  assert.deepEqual(result, { removedBalances: 2, removedTransactions: 2 });
+  assert.deepEqual(harness.data('inventory_data'), {
+    player: { ore: 10 },
+    transferred: { [otherTicket]: 1 },
+  });
+  assert.deepEqual(harness.data('inventory_transactions'), [
+    { playerId: 'transferred', itemTypeId: otherTicket, quantity: 1, reason: 'Calendrier' },
+    { playerId: 'player', itemTypeId: 'ore', quantity: 3, reason: 'Cadeau ordinaire' },
+  ]);
+  assert.deepEqual(manager.getPlayerInventory('player'), { ore: 10 });
+});
+
 test('malformed credits are rejected before persistence', async () => {
   const harness = createPostgresHarness();
   const { manager } = await loadManager(harness);

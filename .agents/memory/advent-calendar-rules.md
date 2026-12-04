@@ -13,7 +13,7 @@ Certains jours doivent également pouvoir offrir un ticket de tombola représent
 
 À l’ouverture de la case, annoncer le ticket gagné, son numéro, le nom du lot renseigné par l’utilisateur et le tirage automatique le lendemain à 9 h, heure de Paris, y compris le 25 décembre pour les tickets du 24. L’utilisateur a précisé « 9h00 du matin heure de Paris », remplaçant le déclenchement manuel initial.
 
-Un gagnant reste éligible aux tombolas suivantes : l’utilisateur a explicitement retiré l’exclusion après un gain. Le lot remporté à la tombola doit être crédité automatiquement dans son inventaire, comme tous les autres gains du calendrier de l’Avent.
+Un gagnant reste éligible aux tombolas suivantes : l’utilisateur a explicitement retiré l’exclusion après un gain. Après chaque tirage, les tickets de tous les participants, gagnant compris, disparaissent des soldes et de l’historique visible des inventaires. Le registre interne du tirage reste conservé. Le gagnant reçoit un seul objet occasionnel `[libre]` dont le nom correspond au lot, sans créditer séparément le contenu du lot configuré.
 
 Le calendrier doit aussi apparaître sur l’accueil du Nexus, avec le jour courant et les cases passées. L’utilisateur veut pouvoir ouvrir sur le site ou Discord, jamais les deux : le compte Discord et le registre d’ouvertures doivent être communs, pas deux quotas synchronisés après coup.
 
@@ -23,6 +23,6 @@ L’utilisateur souhaite un visuel plus joli et festif et des numéros disposés
 
 L’utilisateur a demandé de retirer l’ajout de photo du Dashboard, devenu inutile avec l’illustration approuvée. Il souhaite tester comme un joueur sur Discord et a choisi une simulation sans gains : ne créditer aucun objet, n’attribuer aucun rôle et ne pas consommer une ouverture réelle pendant les tests.
 
-**Why:** l’utilisateur a défini ces règles et confirmé l’absence de rattrapage lors de la préparation du calendrier.
+**Why:** l’utilisateur a défini ces règles, confirmé l’absence de rattrapage et choisi la suppression de l’historique d’inventaire des tickets avec un gain remis en objet occasionnel.
 
 **How to apply:** conserver les règles lors des évolutions du calendrier ; distinguer la reprise d’une livraison réellement enregistrée d’un rattrapage de case jamais ouverte.

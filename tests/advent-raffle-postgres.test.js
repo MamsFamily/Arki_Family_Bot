@@ -59,7 +59,7 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
   await repo.init();
   await pool.query('CREATE TABLE app_data(key TEXT PRIMARY KEY,value JSONB NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
   const inventory = createInventoryPersistence({ pgStore: { isPostgres: () => true, getPool: () => pool } });
-  let current, announcements, rolls, failInventory, loseAnnouncement;
+  let current, announcements, rolls, failInventory, failCleanup, loseAnnouncement;
   const adapter = {
     async raffleWinnerName(_guild, id) { return id === USER ? 'Joueuse Arki' : 'Autre joueur'; },
     async announceRaffle(raffle) {
@@ -75,6 +75,10 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
       if (failInventory) { failInventory = false; throw new Error('Lost inventory acknowledgement after commit'); }
       return result.result;
     },
+    async removeInventoryItems(...args) {
+      if (failCleanup) { failCleanup = false; throw new Error('Temporary inventory cleanup failure'); }
+      return inventory.removeInventoryItems(...args);
+    },
   };
   const service = () => createAdventService({ repository: repo, inventory: credit, discord: {}, now: () => current });
   const lottery = () => createRaffleService({
@@ -88,11 +92,12 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     const row = (await pool.query("SELECT value FROM app_data WHERE key='inventory_data'")).rows[0];
     return row?.value[user] || {};
   };
+  const transactions = async () => (await pool.query("SELECT value FROM app_data WHERE key='inventory_transactions'")).rows[0]?.value || [];
   const summaries = () => new RaffleRepository(pool).summary(2026, GUILD);
   async function reset() {
     await pool.query('TRUNCATE arki_advent_raffle_tickets,arki_advent_raffles,arki_advent_roles,arki_advent_claims,arki_advent_config,app_data');
     current = new Date('2026-12-01T12:00:00Z');
-    announcements = new Map(); rolls = 0; failInventory = false; loseAnnouncement = false;
+    announcements = new Map(); rolls = 0; failInventory = false; failCleanup = false; loseAnnouncement = false;
     await repo.saveConfig(configuration());
   }
 
@@ -137,7 +142,14 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
   });
   await t.test('the draw waits until exactly 09:00 Paris and persists the winning number and name', async () => {
     await reset();
-    await open(); await open(OTHER);
+    const winnerTicket = (await open()).claim.reward.ticket.inventoryId;
+    const losingTicket = (await open(OTHER)).claim.reward.ticket.inventoryId;
+    await inventory.applyInventoryCredits('TRANSFER', [{ itemTypeId: winnerTicket, quantity: 1 }], 'fixture', 'ticket transfer', {
+      idempotencyKey: 'fixture-raffle-ticket-transfer',
+    });
+    await inventory.applyInventoryCredits(USER, [{ itemTypeId: 'unrelated-item', quantity: 4 }], 'fixture', 'ordinary item', {
+      idempotencyKey: 'fixture-unrelated-inventory',
+    });
     current = new Date('2026-12-02T07:59:59.999Z');
     await lottery().resume();
     assert.equal(rolls, 0); assert.equal(announcements.size, 0);
@@ -154,10 +166,16 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     assert.deepEqual(own.claims[0].reward.ticket.result, { winnerTicket: 1, winnerName: 'Joueuse Arki', isWinner: true, delivered: true });
     assert.equal(other.claims[0].reward.ticket.result.isWinner, false);
     assert.equal((await calendar().publicState(GUILD)).claims, undefined);
-    assert.equal((await balances(USER)).diamants, 10);
-    assert.equal((await balances(USER)).fraises, 10);
-    assert.equal((await balances(USER))['[libre] Selle Rex 450 BP'], 1);
-    assert.equal((await balances(OTHER)).diamants, undefined);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
+    assert.equal((await balances(USER))[winnerTicket], undefined);
+    assert.equal((await balances(OTHER))[losingTicket], undefined);
+    assert.equal((await balances('TRANSFER'))[winnerTicket], undefined);
+    assert.equal((await balances(USER))['unrelated-item'], 4);
+    assert.equal((await balances(USER)).diamants, undefined);
+    assert.equal((await balances(USER)).fraises, undefined);
+    assert.equal((await transactions()).some(transaction =>
+      [winnerTicket, losingTicket].includes(transaction.itemTypeId)), false);
+    assert.equal((await transactions()).some(transaction => transaction.itemTypeId === 'unrelated-item'), true);
   });
   await t.test('a lost inventory response and restart cannot redraw or credit a second prize', async () => {
     await reset();
@@ -165,11 +183,30 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     current = new Date('2026-12-02T08:00:00Z'); failInventory = true;
     await lottery().resume();
     assert.equal((await summaries())[0].status, 'drawn');
-    assert.equal((await balances(USER)).diamants, 10);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
     await lottery().resume(); await lottery().resume();
     assert.equal(rolls, 1);
-    assert.equal((await balances(USER)).diamants, 10);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
+    assert.equal((await balances(USER))['[libre] 🎫 Ticket tombola n° 1 — Le grand lot (1/12/2026)'], undefined);
     assert.equal(announcements.size, 1);
+  });
+  await t.test('a cleanup failure retries ticket removal without duplicating the occasional prize', async () => {
+    await reset();
+    const winner = (await open()).claim.reward.ticket.inventoryId;
+    const other = (await open(OTHER)).claim.reward.ticket.inventoryId;
+    current = new Date('2026-12-02T08:00:00Z'); failCleanup = true;
+
+    await lottery().resume();
+    assert.equal((await summaries())[0].status, 'drawn');
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
+    assert.equal((await balances(USER))[winner], 1);
+    await lottery().resume();
+
+    assert.equal((await summaries())[0].status, 'delivered');
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
+    assert.equal((await balances(USER))[winner], undefined);
+    assert.equal((await balances(OTHER))[other], undefined);
+    assert.equal(rolls, 1);
   });
   await t.test('a lost Discord response is recovered from the identified announcement without a second send', async () => {
     await reset();
@@ -199,7 +236,7 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
       assert.equal((await summaries())[0].status, 'delivered');
       await lottery().resume();
       assert.equal((await summaries())[0].announcement_status, 'published');
-      assert.equal(rolls, 1); assert.equal((await balances(USER)).diamants, 10);
+      assert.equal(rolls, 1); assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
     } finally { adapter.announceRaffle = announce; }
   });
   await t.test('an unconfirmed missing announcement stays blocked instead of blindly sending twice', async () => {
@@ -214,7 +251,7 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
       assert.equal((await summaries())[0].announcement_status, 'sending');
       assert.equal((await summaries())[0].status, 'delivered');
       assert.equal(attempts, 1); assert.equal(rolls, 1);
-      assert.equal((await balances(USER)).diamants, 10);
+      assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
     } finally { adapter.announceRaffle = announce; }
   });
   await t.test('previous winners remain eligible for the next daily raffle and numbering restarts per raffle', async () => {
@@ -225,7 +262,7 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     assert.equal(second.claim.reward.ticket.number, 1);
     current = new Date('2026-12-03T08:00:00Z'); await lottery().resume();
     assert.equal((await summaries()).filter(raffle => raffle.winner_user_id === USER).length, 2);
-    assert.equal((await balances(USER)).diamants, 20);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 2);
   });
   await t.test('missed days create no tickets; the 24 December raffle draws on Christmas at 09:00 Paris', async () => {
     await reset();
@@ -255,7 +292,7 @@ test('raffles and inventory use atomic real PostgreSQL persistence in an isolate
     const results = await Promise.allSettled([lottery().resume(), lottery().resume()]);
     assert.ok(results.some(result => result.status === 'fulfilled'));
     assert.equal(rolls, 1); assert.equal(announcements.size, 1);
-    assert.equal((await balances(USER)).diamants, 10);
+    assert.equal((await balances(USER))['[libre] Le grand lot'], 1);
   });
   await t.test('ordinary items, packs and named gifts are genuinely credited without a raffle', async () => {
     await reset();

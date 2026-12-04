@@ -263,7 +263,30 @@ function createInventoryPersistence({
     return readFileState().receipts[idempotencyKey] || null;
   }
 
-  return { mutateInventory, applyInventoryCredits, getInventoryCreditReceipt };
+  async function removeInventoryItems(itemTypeIds) {
+    if (!Array.isArray(itemTypeIds) || itemTypeIds.some(id => typeof id !== 'string' || !id.trim())) {
+      throw new TypeError('itemTypeIds must be an array of non-empty strings');
+    }
+    const itemIds = new Set(itemTypeIds);
+    if (!itemIds.size) return { removedBalances: 0, removedTransactions: 0 };
+    const { result, state } = await mutateInventory(state => {
+      let removedBalances = 0;
+      for (const inventory of Object.values(state.inventories)) {
+        for (const itemId of itemIds) {
+          if (Object.prototype.hasOwnProperty.call(inventory, itemId)) {
+            delete inventory[itemId];
+            removedBalances++;
+          }
+        }
+      }
+      const before = state.transactions.length;
+      state.transactions = state.transactions.filter(transaction => !itemIds.has(transaction.itemTypeId));
+      return { removedBalances, removedTransactions: before - state.transactions.length };
+    });
+    return { result, state };
+  }
+
+  return { mutateInventory, applyInventoryCredits, getInventoryCreditReceipt, removeInventoryItems };
 }
 
 function generateId() {

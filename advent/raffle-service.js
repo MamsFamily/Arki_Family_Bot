@@ -13,12 +13,16 @@ function createRaffleService({ repository, inventory, discord, now = () => new D
       throw new Error('Gagnant de tombola incomplet. Aucun nouveau tirage effectué.');
     }
     if (raffle.status !== 'delivered') {
-      if (!raffle.prize.credits?.length) throw new Error('Le lot de tombola ne contient aucun crédit d’inventaire.');
       await inventory.applyInventoryCredits(
-        raffle.winner_user_id, raffle.prize.credits, 'advent-raffle',
+        raffle.winner_user_id, [{ itemTypeId: `[libre] ${raffle.prize.label}`, quantity: 1 }], 'advent-raffle',
         `Tombola du calendrier ${raffle.year} — ${raffle.day} décembre — ticket n° ${raffle.winner_ticket} — ${raffle.prize.label}`,
         { idempotencyKey: `advent-raffle:${raffle.id}` },
       );
+      const ticketIds = await store.ticketInventoryIds(raffle.id);
+      if (ticketIds.length !== Number(raffle.ticket_count) || ticketIds.some(id => typeof id !== 'string' || !id)) {
+        throw new Error('La liste des tickets ne correspond pas à cette tombola. Nettoyage interrompu.');
+      }
+      await inventory.removeInventoryItems(ticketIds);
       raffle = await store.update(raffle.id, { status: 'delivered', error: null });
     }
     if (!raffle.winner_name) {

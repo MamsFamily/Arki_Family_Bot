@@ -324,6 +324,12 @@ async function getInventoryCreditReceipt(idempotencyKey) {
   return inventoryPersistence.getInventoryCreditReceipt(idempotencyKey);
 }
 
+async function removeInventoryItems(itemTypeIds) {
+  const { result, state } = await inventoryPersistence.removeInventoryItems(itemTypeIds);
+  syncInventoryCache(state);
+  return result;
+}
+
 async function prepareVoteRollback(input) {
   const { result, state } = await voteRollback.prepare(input);
   syncInventoryCache(state);
@@ -453,6 +459,7 @@ module.exports = {
   getAllInventories,
   applyInventoryCredits,
   getInventoryCreditReceipt,
+  removeInventoryItems,
   prepareVoteRollback,
   confirmVoteRollback,
   addToInventory,
