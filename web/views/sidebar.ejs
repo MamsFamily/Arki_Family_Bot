@@ -25,11 +25,11 @@
   })();
 </script>
 
-<button class="mobile-menu-btn" onclick="document.querySelector('.sidebar').classList.add('open');document.querySelector('.sidebar-overlay').classList.add('show')" aria-label="Menu">
+<button type="button" class="mobile-menu-btn" id="mobileMenuButton" aria-label="Ouvrir le menu" aria-controls="dashboardSidebar" aria-expanded="false">
   <img src="/images/logo-brut.png" alt="Menu" class="mobile-menu-logo">
 </button>
-<div class="sidebar-overlay" onclick="document.querySelector('.sidebar').classList.remove('open');this.classList.remove('show')"></div>
-<aside class="sidebar">
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+<aside class="sidebar" id="dashboardSidebar">
   <div class="sidebar-header">
     <div class="bot-avatar">
       <img src="/images/logo-brut.png" alt="Arki Family">
@@ -38,7 +38,7 @@
       <h2><%= botUser ? botUser.username : 'Arki Bot' %></h2>
       <span>● En ligne</span>
     </div>
-    <button class="sidebar-close" onclick="document.querySelector('.sidebar').classList.remove('open');document.querySelector('.sidebar-overlay').classList.remove('show')" aria-label="Fermer">✕</button>
+    <button type="button" class="sidebar-close" id="sidebarCloseButton" aria-label="Fermer le menu">✕</button>
   </div>
   <nav class="sidebar-nav">
     <% if (role === 'admin') { %>
@@ -145,8 +145,35 @@
 </aside>
 <script>
   (function() {
+    var menuButton = document.getElementById('mobileMenuButton');
+    var closeButton = document.getElementById('sidebarCloseButton');
+    var sidebar = document.getElementById('dashboardSidebar');
+    var overlay = document.getElementById('sidebarOverlay');
+    function closeMenu() {
+      if (!sidebar || !overlay) return;
+      sidebar.classList.remove('open');
+      overlay.classList.remove('show');
+      if (menuButton) menuButton.setAttribute('aria-expanded', 'false');
+    }
+    if (menuButton && sidebar && overlay) {
+      menuButton.addEventListener('click', function() {
+        sidebar.classList.add('open');
+        overlay.classList.add('show');
+        menuButton.setAttribute('aria-expanded', 'true');
+      });
+    }
+    if (closeButton) closeButton.addEventListener('click', closeMenu);
+    if (overlay) overlay.addEventListener('click', closeMenu);
+    document.addEventListener('keydown', function(event) {
+      if (event.key === 'Escape' && sidebar && sidebar.classList.contains('open')) {
+        closeMenu();
+        if (menuButton) menuButton.focus();
+      }
+    });
+
     var search = document.getElementById('navSearch');
     var nav = document.querySelector('.sidebar-nav');
+    if (!search || !nav) return;
     var groups = Array.from(nav.querySelectorAll('.nav-group'));
     var openBeforeSearch = [];
     search.addEventListener('input', function() {
