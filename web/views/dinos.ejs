@@ -208,7 +208,7 @@
               <form method="POST" action="/dinos/publish-index" style="margin:0;display:flex;align-items:flex-end;" onsubmit="return confirm('Publier ou mettre à jour l\'index des dinos sur Discord ?')">
                 <button type="submit" class="btn btn-success">&#x1F4E4; Publier l&apos;index</button>
               </form>
-              <form method="POST" action="/dinos/publish-all-and-index" style="margin:0;display:flex;align-items:flex-end;" onsubmit="return confirm('Republier TOUS les embeds + l\'index ? Cela va supprimer et recréer tous les messages dinos sur Discord.')">
+              <form method="POST" action="/dinos/publish-all-and-index" style="margin:0;display:flex;align-items:flex-end;" onsubmit="return confirm('Mettre à jour toute la liste et l\'index ? Si l\'ordre a changé, les listes seront supprimées puis republiées.')">
                 <button type="submit" class="btn btn-warning" style="white-space:nowrap;">&#x1F504; Tout republier + index</button>
               </form>
             <% } %>

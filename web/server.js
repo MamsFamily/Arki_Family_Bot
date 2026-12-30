@@ -22,6 +22,7 @@ const upload = multer({
   },
 });
 const { getSettings, updateSection } = require('../settingsManager');
+const { syncDinoList, withPublishLock } = require('../dinoPublisher');
 const { getShop, addPack, updatePack, deletePack, reorderPacks, getPack, updateShopChannel, updateShopChannels, saveShopIndexMessage, addCategory, updateCategory, deleteCategory, getCategories, buildPackEmbed, DEFAULT_CATEGORIES } = require('../shopManager');
 const { getDinoData, addDino, updateDino, deleteDino, getDino, updateDinoChannel, updateLetterMessage, getLetterMessages, updateLetterColor, getLetterColor, getLetterColors, getDinosByLetter, getModdedDinos, getShoulderDinos, getPaidDLCDinos, buildLetterEmbed, buildLetterEmbeds, buildModdedEmbed, buildModdedEmbeds, buildShoulderEmbed, buildPaidDLCEmbeds, buildVariantEmbeds, buildSaleEmbed, getVisibleVariantLabels, getDinosByVariant, buildVariantEmbed, getAllLetters, updateNavMessage, getNavMessage, updateDinoIndexChannel, updateDinoIndexMessage, getDinoIndexInfo, saveDinos, DEFAULT_LETTER_COLORS, getActiveFlashSale, setFlashSale, clearFlashSale } = require('../dinoManager');
 // Variantes publiables comme catégories dédiées dans l'index
@@ -1924,14 +1925,11 @@ function createWebServer(discordClient) {
     res.redirect('/dinos?success=Salon+index+sauvegard%C3%A9+!');
   });
 
-  app.post('/dinos/publish-index', requireAuth, async (req, res) => {
-    if (!discordClient) return res.redirect('/dinos?error=Bot+non+connect%C3%A9');
-    const { channelId: indexChannelId } = getDinoIndexInfo();
-    if (!indexChannelId) return res.redirect('/dinos?error=Salon+index+dinos+non+configur%C3%A9');
-    try {
+  async function publishDinoIndex() {
+      const { channelId: indexChannelId } = getDinoIndexInfo();
       const { EmbedBuilder } = require('discord.js');
       const channel = await discordClient.channels.fetch(indexChannelId);
-      if (!channel) return res.redirect('/dinos?error=Salon+index+introuvable');
+      if (!channel) throw new Error('Salon index introuvable');
 
       const settings = getSettings();
       const guildId = settings.guild?.guildId || discordClient.guilds.cache.first()?.id || '';
@@ -2052,6 +2050,14 @@ function createWebServer(discordClient) {
       const { messageIds: oldIndexIds } = getDinoIndexInfo();
       const { ids: newIndexIds, reposted } = await editOrRepost(channel, oldIndexIds, embeds);
       await updateDinoIndexMessage(newIndexIds[0] || null, newIndexIds);
+      return reposted;
+  }
+
+  app.post('/dinos/publish-index', requireAuth, async (req, res) => {
+    if (!discordClient) return res.redirect('/dinos?error=Bot+non+connect%C3%A9');
+    if (!getDinoIndexInfo().channelId) return res.redirect('/dinos?error=Salon+index+dinos+non+configur%C3%A9');
+    try {
+      const reposted = await withPublishLock(publishDinoIndex);
       res.redirect('/dinos?success=' + encodeURIComponent(reposted ? 'Index republié !' : 'Index mis à jour !'));
     } catch (err) {
       console.error('Erreur publication index dinos:', err);
@@ -2137,285 +2143,93 @@ function createWebServer(discordClient) {
     res.redirect('/dinos?success=Dino+supprim%C3%A9+!');
   });
 
-  app.post('/dinos/publish-letter/:letter', requireAuth, async (req, res) => {
-    const letter = req.params.letter.toUpperCase();
-    let publicationKey = letter;
-    const dinoData = getDinoData();
-    const channelId = dinoData.dinoChannelId;
-    if (!channelId) return res.redirect('/dinos?error=Aucun+salon+configur%C3%A9');
-
-    let embeds;
-    if (letter === 'MODDED') {
-      const moddedDinos = getModdedDinos();
-      if (moddedDinos.length === 0) return res.redirect('/dinos?error=Aucun+dino+modd%C3%A9');
-      embeds = buildModdedEmbeds(moddedDinos);
-    } else if (letter === 'SHOULDER') {
-      const shoulderDinos = getShoulderDinos();
-      if (shoulderDinos.length === 0) return res.redirect('/dinos?error=Aucun+dino+d\'%C3%A9paule');
-      embeds = [buildShoulderEmbed(shoulderDinos)];
-    } else if (letter === 'PAIDDLC') {
-      const dlcDinos = getPaidDLCDinos();
-      if (dlcDinos.length === 0) return res.redirect('/dinos?error=Aucun+dino+DLC+payant');
-      embeds = buildPaidDLCEmbeds(dlcDinos);
-    } else if (variantLabelFromKey(letter)) {
-      const requestedLabel = variantLabelFromKey(letter);
-      const variantDinos = getDinosByVariant(requestedLabel);
-      if (variantDinos.length === 0) return res.redirect('/dinos?error=Aucun+dino+avec+ce+variant');
-      const variantLabel = variantDinos[0].variant.label || requestedLabel;
-      publicationKey = variantMessageKey(variantLabel);
-      embeds = buildVariantEmbeds(variantLabel, variantDinos);
-    } else {
-      const grouped = getDinosByLetter();
-      const dinos = grouped[letter];
-      if (!dinos || dinos.length === 0) return res.redirect('/dinos?error=Aucun+dino+pour+cette+lettre');
-      embeds = buildLetterEmbeds(letter, dinos);
+  // Toutes les listes, dans l'ordre d'affichage du salon.
+  function dinoSections() {
+    const sections = [];
+    const grouped = getDinosByLetter();
+    for (const letter of Object.keys(grouped).sort((a, b) => a.localeCompare(b, 'fr'))) {
+      sections.push({ key: letter, embeds: buildLetterEmbeds(letter, grouped[letter]) });
     }
+    const modded = getModdedDinos();
+    if (modded.length) sections.push({ key: 'MODDED', embeds: buildModdedEmbeds(modded) });
+    const shoulder = getShoulderDinos();
+    if (shoulder.length) sections.push({ key: 'SHOULDER', embeds: [buildShoulderEmbed(shoulder)] });
+    const paid = getPaidDLCDinos();
+    if (paid.length) sections.push({ key: 'PAIDDLC', embeds: buildPaidDLCEmbeds(paid) });
+    for (const { label } of getVisibleVariantLabels()) {
+      const variants = getDinosByVariant(label);
+      if (!variants.length) continue;
+      const displayLabel = variants[0].variant.label || label;
+      sections.push({ key: variantMessageKey(displayLabel), embeds: buildVariantEmbeds(displayLabel, variants) });
+    }
+    return sections;
+  }
 
+  // Met à jour la liste puis l'index, dont les liens dépendent des messages.
+  function publishDinoList({ withIndex = false } = {}) {
+    return withPublishLock(async () => {
+      if (!discordClient) throw new Error('Bot non connecté');
+      const { dinoChannelId } = getDinoData();
+      if (!dinoChannelId) throw new Error('Aucun salon dinos configuré');
+      const channel = await discordClient.channels.fetch(dinoChannelId);
+      if (!channel) throw new Error('Salon dinos introuvable');
+
+      const result = await syncDinoList({
+        channel,
+        botId: discordClient.user.id,
+        sections: dinoSections(),
+        stored: getLetterMessages(),
+        save: async messages => {
+          const data = getDinoData();
+          data.letterMessages = messages;
+          await saveDinos(data);
+        },
+      });
+
+      const index = getDinoIndexInfo();
+      if (index.channelId && (withIndex || index.messageIds.length)) {
+        // Index dans le même salon : on le replace sous la liste republiée.
+        if (result.rebuilt && index.channelId === dinoChannelId) {
+          for (const id of index.messageIds) {
+            try { await (await channel.messages.fetch(id)).delete(); } catch (e) { if (e.code !== 10008) throw e; }
+          }
+          await updateDinoIndexMessage(null, []);
+        }
+        await publishDinoIndex();
+      }
+      return result;
+    });
+  }
+
+  function describePublication({ rebuilt, count, removed, failed }) {
+    return (rebuilt ? 'Liste republiée dans l\'ordre' : 'Liste mise à jour sur place') +
+      ` (${count} messages, ${removed} ancien(s) supprimé(s))` +
+      (failed ? ` — ${failed} suppression(s) impossible(s)` : '');
+  }
+
+  // Une lettre ne peut pas être mise à jour seule sans risquer de casser l'ordre.
+  app.post('/dinos/publish-letter/:letter', requireAuth, async (req, res) => {
     try {
-      const channel = await discordClient.channels.fetch(channelId);
-      if (!channel) return res.redirect('/dinos?error=Salon+introuvable');
-
-      const letterMsgs = getLetterMessages();
-      const storedIds = letterMsgs[publicationKey]?.messageIds || (letterMsgs[publicationKey]?.messageId ? [letterMsgs[publicationKey].messageId] : []);
-      const { ids: newIds, reposted } = await editOrRepost(channel, storedIds, embeds);
-      await updateLetterMessage(publicationKey, newIds[0], channelId, newIds);
-      const action = reposted ? 'republié' : 'mis à jour';
-      const subject = publicationKey.startsWith('VARIANT_') ? `Variant ${publicationKey.slice('VARIANT_'.length)}` : `Lettre ${letter}`;
-      res.redirect('/dinos?success=' + encodeURIComponent(`${subject} ${action} (${newIds.length} message${newIds.length > 1 ? 's' : ''}) !`));
+      const result = await publishDinoList();
+      res.redirect('/dinos?success=' + encodeURIComponent(describePublication(result)));
     } catch (err) {
       console.error('Erreur publication dino:', err);
-      res.redirect('/dinos?error=Erreur+de+publication:+' + encodeURIComponent(err.message));
+      res.redirect('/dinos?error=' + encodeURIComponent('Erreur de publication : ' + err.message));
     }
   });
 
-  app.post('/dinos/publish-all', requireAuth, async (req, res) => {
-    const dinoData = getDinoData();
-    const channelId = dinoData.dinoChannelId;
-    if (!channelId) return res.redirect('/dinos?error=Aucun+salon+configur%C3%A9');
-
+  function publishInBackground(res, options) {
     res.redirect('/dinos?success=Publication+en+cours...+Les+messages+arrivent+sur+Discord');
+    publishDinoList(options)
+      .then(result => console.log('✅ ' + describePublication(result)))
+      .catch(err => console.error('Erreur publication dinos:', err));
+  }
 
-    try {
-      const channel = await discordClient.channels.fetch(channelId);
-      if (!channel) {
-        console.error('Erreur publish-all: salon introuvable', channelId);
-        return;
-      }
+  app.post('/dinos/publish-all', requireAuth, (req, res) => publishInBackground(res));
 
-      const grouped = getDinosByLetter();
-      const letters = Object.keys(grouped).sort();
-      const moddedDinos = getModdedDinos();
-      const letterMsgs = getLetterMessages();
-      let totalMessages = 0;
-
-      for (const letter of letters) {
-        const embeds = buildLetterEmbeds(letter, grouped[letter]);
-        const storedIds = letterMsgs[letter]?.messageIds || (letterMsgs[letter]?.messageId ? [letterMsgs[letter].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, embeds);
-        await updateLetterMessage(letter, newIds[0], channelId, newIds);
-        totalMessages += newIds.length;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      if (moddedDinos.length > 0) {
-        const storedIds = letterMsgs['MODDED']?.messageIds || (letterMsgs['MODDED']?.messageId ? [letterMsgs['MODDED'].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, buildModdedEmbeds(moddedDinos));
-        await updateLetterMessage('MODDED', newIds[0], channelId, newIds);
-        totalMessages += newIds.length;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      const shoulderDinosAll = getShoulderDinos();
-      if (shoulderDinosAll.length > 0) {
-        const storedIds = letterMsgs['SHOULDER']?.messageIds || (letterMsgs['SHOULDER']?.messageId ? [letterMsgs['SHOULDER'].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, [buildShoulderEmbed(shoulderDinosAll)]);
-        await updateLetterMessage('SHOULDER', newIds[0], channelId, newIds);
-        totalMessages += newIds.length;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      const dlcDinos = getPaidDLCDinos();
-      if (dlcDinos.length > 0) {
-        const storedIds = letterMsgs['PAIDDLC']?.messageIds || (letterMsgs['PAIDDLC']?.messageId ? [letterMsgs['PAIDDLC'].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, buildPaidDLCEmbeds(dlcDinos));
-        await updateLetterMessage('PAIDDLC', newIds[0], channelId, newIds);
-        totalMessages += newIds.length;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      for (const { label } of getVisibleVariantLabels()) {
-        const variants = getDinosByVariant(label);
-        if (variants.length === 0) continue;
-        const displayLabel = variants[0].variant.label || label;
-        const key = variantMessageKey(displayLabel);
-        const storedIds = letterMsgs[key]?.messageIds || (letterMsgs[key]?.messageId ? [letterMsgs[key].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, buildVariantEmbeds(displayLabel, variants));
-        await updateLetterMessage(key, newIds[0], channelId, newIds);
-        totalMessages += newIds.length;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      console.log(`✅ Publication complète terminée: ${totalMessages} messages mis à jour/publiés`);
-    } catch (err) {
-      console.error('Erreur publication tout dinos:', err);
-    }
-  });
-
-  // Route combinée : publie tous les embeds puis l'index en séquence
-  app.post('/dinos/publish-all-and-index', requireAuth, async (req, res) => {
-    if (!discordClient) return res.redirect('/dinos?error=Bot+non+connect%C3%A9');
-    const dinoData = getDinoData();
-    const channelId = dinoData.dinoChannelId;
-    if (!channelId) return res.redirect('/dinos?error=Aucun+salon+dinos+configur%C3%A9');
-    const { channelId: indexChannelId } = getDinoIndexInfo();
-    if (!indexChannelId) return res.redirect('/dinos?error=Salon+index+dinos+non+configur%C3%A9');
-
-    res.redirect('/dinos?success=Publication+en+cours...+Embeds+puis+index+seront+mis+%C3%A0+jour');
-
-    try {
-      const { EmbedBuilder } = require('discord.js');
-      const channel = await discordClient.channels.fetch(channelId);
-      if (!channel) { console.error('publish-all-and-index: salon dinos introuvable'); return; }
-
-      // ── 1. Publier toutes les lettres ──
-      const grouped = getDinosByLetter();
-      const letters = Object.keys(grouped).sort();
-      const moddedDinos = getModdedDinos();
-      const letterMsgs = getLetterMessages();
-
-      for (const letter of letters) {
-        const embeds = buildLetterEmbeds(letter, grouped[letter]);
-        const storedIds = letterMsgs[letter]?.messageIds || (letterMsgs[letter]?.messageId ? [letterMsgs[letter].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, embeds);
-        await updateLetterMessage(letter, newIds[0], channelId, newIds);
-        await new Promise(r => setTimeout(r, 400));
-      }
-      if (moddedDinos.length > 0) {
-        const storedIds = letterMsgs['MODDED']?.messageIds || (letterMsgs['MODDED']?.messageId ? [letterMsgs['MODDED'].messageId] : []);
-        const moddedEmbeds = buildModdedEmbeds(moddedDinos);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, moddedEmbeds);
-        await updateLetterMessage('MODDED', newIds[0], channelId, newIds);
-        await new Promise(r => setTimeout(r, 400));
-      }
-      const shoulderDinosAll = getShoulderDinos();
-      if (shoulderDinosAll.length > 0) {
-        const storedIds = letterMsgs['SHOULDER']?.messageIds || (letterMsgs['SHOULDER']?.messageId ? [letterMsgs['SHOULDER'].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, [buildShoulderEmbed(shoulderDinosAll)]);
-        await updateLetterMessage('SHOULDER', newIds[0], channelId, newIds);
-        await new Promise(r => setTimeout(r, 400));
-      }
-      const dlcDinos = getPaidDLCDinos();
-      if (dlcDinos.length > 0) {
-        const storedIds = letterMsgs['PAIDDLC']?.messageIds || (letterMsgs['PAIDDLC']?.messageId ? [letterMsgs['PAIDDLC'].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, buildPaidDLCEmbeds(dlcDinos));
-        await updateLetterMessage('PAIDDLC', newIds[0], channelId, newIds);
-        await new Promise(r => setTimeout(r, 400));
-      }
-      for (const { label } of getVisibleVariantLabels()) {
-        const variants = getDinosByVariant(label);
-        if (variants.length === 0) continue;
-        const displayLabel = variants[0].variant.label || label;
-        const key = variantMessageKey(displayLabel);
-        const storedIds = letterMsgs[key]?.messageIds || (letterMsgs[key]?.messageId ? [letterMsgs[key].messageId] : []);
-        const { ids: newIds } = await editOrRepost(channel, storedIds, buildVariantEmbeds(displayLabel, variants));
-        await updateLetterMessage(key, newIds[0], channelId, newIds);
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      // ── 2. Publier l'index avec les IDs frais ──
-      const freshLetterMessages = getLetterMessages();
-      const allDinosData = getDinoData();
-      const settings = getSettings();
-      const guildId = settings.guild?.guildId || discordClient.guilds.cache.first()?.id || '';
-      const dinoChannelForLinks = channelId;
-
-      function dinoLineLocal(dino, letterKey) {
-        const lm = freshLetterMessages[letterKey];
-        if (lm && lm.messageId && dinoChannelForLinks) {
-          return `[${dino.name}](https://discord.com/channels/${guildId}/${dinoChannelForLinks}/${lm.messageId})`;
-        }
-        return dino.name;
-      }
-      function toFieldsLocal(lines, sectionTitle) {
-        if (lines.length === 0) return [];
-        const fields = [];
-        let current = '';
-        for (const line of lines) {
-          const sep = current ? '\n' : '';
-          if (current.length + sep.length + line.length > 1020) {
-            fields.push({ name: fields.length === 0 ? sectionTitle : '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯', value: current });
-            current = line;
-          } else { current += sep + line; }
-        }
-        if (current) fields.push({ name: fields.length === 0 ? sectionTitle : '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯', value: current });
-        return fields;
-      }
-
-      const regularDinos2 = [...allDinosData.dinos].filter(d => !d.isShoulder && !d.isPaidDLC).sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
-      const shoulderDinos2 = [...allDinosData.dinos].filter(d => d.isShoulder).sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
-      const dlcDinos2 = [...allDinosData.dinos].filter(d => d.isPaidDLC).sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
-
-      const regLines = regularDinos2.map(d => dinoLineLocal(d, (d.name || '?')[0].toUpperCase()));
-      const shLines = shoulderDinos2.map(d => {
-        const lm = freshLetterMessages['SHOULDER'];
-        return lm?.messageId ? `[${d.name}](https://discord.com/channels/${guildId}/${dinoChannelForLinks}/${lm.messageId})` : dinoLineLocal(d, (d.name || '?')[0].toUpperCase());
-      });
-      const dlcLines2 = dlcDinos2.map(d => {
-        const lm = freshLetterMessages['PAIDDLC'];
-        return lm?.messageId ? `[${d.name}](https://discord.com/channels/${guildId}/${dinoChannelForLinks}/${lm.messageId})` : dinoLineLocal(d, (d.name || '?')[0].toUpperCase());
-      });
-
-      const variantFields2 = getVisibleVariantLabels().flatMap(({ label }) => {
-        const variants = getDinosByVariant(label);
-        if (variants.length === 0) return [];
-        const displayLabel = variants[0].variant.label || label;
-        const lm = freshLetterMessages[variantMessageKey(displayLabel)];
-        const lines = variants.map(({ dino }) => lm?.messageId
-          ? `[${dino.name}](https://discord.com/channels/${guildId}/${dinoChannelForLinks}/${lm.messageId})`
-          : dino.name);
-        return toFieldsLocal(lines, `🧬 Variants ${displayLabel}`);
-      });
-
-      const allFields2 = [
-        ...toFieldsLocal(regLines, '🦕 Dinos disponibles'),
-        ...toFieldsLocal(shLines, '🦜 Dinos d\'épaule'),
-        ...toFieldsLocal(dlcLines2, '💰 Dinos DLC Payant'),
-        ...variantFields2,
-      ];
-      if (allFields2.length === 0) allFields2.push({ name: '🦕 Dinos', value: '*Aucun dino pour le moment*' });
-
-      function chunkFields2(fields, maxFields = 25, maxChars = 5800) {
-        const chunks = [];
-        let chunk = [], chars = 0;
-        for (const f of fields) {
-          const fChars = f.name.length + f.value.length;
-          if (chunk.length >= maxFields || (chunk.length > 0 && chars + fChars > maxChars)) { chunks.push(chunk); chunk = []; chars = 0; }
-          chunk.push(f); chars += fChars;
-        }
-        if (chunk.length > 0) chunks.push(chunk);
-        return chunks.length > 0 ? chunks : [[]];
-      }
-
-      const indexChannel = await discordClient.channels.fetch(indexChannelId);
-      if (!indexChannel) { console.error('publish-all-and-index: salon index introuvable'); return; }
-
-      const totalDinos2 = allDinosData.dinos.length;
-      const fieldChunks2 = chunkFields2(allFields2);
-      const indexEmbeds = fieldChunks2.map((fields, i) => {
-        const e = new EmbedBuilder().setColor(0x7c5cfc);
-        if (i === 0) e.setTitle('🦕 Dino Shop - Index').setDescription('Retrouvez ci-dessous tous nos dinos disponibles.\nCliquez sur un nom pour accéder directement à sa fiche de prix !');
-        if (fields.length > 0) e.addFields(fields);
-        if (i === fieldChunks2.length - 1) e.setFooter({ text: `${totalDinos2} dino(s) au total • Arki\'s Family` }).setTimestamp();
-        return e;
-      });
-
-      const { messageIds: oldIndexIds2 } = getDinoIndexInfo();
-      const { ids: newIndexIds2 } = await editOrRepost(indexChannel, oldIndexIds2, indexEmbeds);
-      await updateDinoIndexMessage(newIndexIds2[0] || null, newIndexIds2);
-      console.log('✅ Publish-all-and-index terminé — embeds édités/mis à jour en place');
-    } catch (err) {
-      console.error('Erreur publish-all-and-index:', err);
-    }
+  app.post('/dinos/publish-all-and-index', requireAuth, (req, res) => {
+    if (!getDinoIndexInfo().channelId) return res.redirect('/dinos?error=Salon+index+dinos+non+configur%C3%A9');
+    publishInBackground(res, { withIndex: true });
   });
 
   app.post('/dinos/publish-nav', requireAuth, async (req, res) => {
