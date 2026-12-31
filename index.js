@@ -50,6 +50,7 @@ const { initShop } = require('./shopManager');
 const { initInventory, getItemTypes, getItemTypeById, getPlayerInventory, getAllInventories, addToInventory, removeFromInventory, resetPlayerInventory, getTransactions, getPlayerTransactions, getCategories, refreshInventoryCache } = require('./inventoryManager');
 const restartScheduler = require('./nitradoRestartScheduler');
 const giveawayManager = require('./giveawayManager');
+const { parseGiveawayQuantity } = require('./giveawayQuantity');
 const { initSpecialPacks, getSpecialPacks, getSpecialPack } = require('./specialPacksManager');
 const economyManager = require('./economyManager');
 const xpManager = require('./xpManager');
@@ -1480,6 +1481,76 @@ client.on('interactionCreate', async interaction => runVoteRewardBatch(async () 
     return;
   }
 
+  // ── Giveaway: quantité libre puis détails ──
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('giveaway_qty_modal_')) {
+    const context = interaction.customId.replace('giveaway_qty_modal_', '');
+    const quantity = parseGiveawayQuantity(interaction.fields.getTextInputValue('gw_quantite'));
+    if (!quantity) {
+      return interaction.reply({ content: '❌ Quantité invalide. Saisis un nombre entier supérieur à 0, puis relance /creer-giveway.', ephemeral: true });
+    }
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`giveaway_details_${context}|${quantity}`).setLabel('Continuer').setStyle(ButtonStyle.Primary)
+    );
+    return interaction.update({
+      content: `## 🎉 Créer un Giveaway\nQuantité : **${quantity.toLocaleString('fr-FR')}**\n**Étape 3/3 — Complète les détails.**`,
+      components: [row],
+    });
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith('giveaway_details_')) {
+      const parts = interaction.customId.replace('giveaway_details_', '').split('|');
+      const channelId = parts[0];
+      const pingEveryone = parts[1] || '0';
+      const selectedItemId = parts[2] || '__libre__';
+      const selectedQty = parts[3];
+
+      const modal = new ModalBuilder()
+        .setCustomId(`giveway_create_modal_${channelId}|${pingEveryone}|${selectedItemId}|${selectedQty}`)
+        .setTitle('🎉 Créer un Giveaway');
+
+      if (selectedItemId === '__libre__') {
+        // Item libre : Titre / Nom du lot / Nb gagnants / Heure / Description
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_titre').setLabel('Titre du giveaway').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(100).setPlaceholder('Ex: Giveaway Pack Légendaire')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_gain').setLabel('Nom du lot').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(120).setPlaceholder('Ex: Pack Légendaire')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_gagnants').setLabel('Nombre de gagnants').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(3).setPlaceholder('Ex: 1').setValue('1')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_heure').setLabel('Heure de fin (format 00:00, fuseau Paris)').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(5).setPlaceholder('Ex: 21:00')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_description').setLabel('Description (optionnel)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500).setPlaceholder('Ex: Un giveaway spécial pour les membres actifs !')
+          ),
+        );
+      } else {
+        // Item inventaire : Titre / Nb gagnants / Heure / Description / Conditions
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_titre').setLabel('Titre du giveaway').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(100).setPlaceholder('Ex: Giveaway Pack Légendaire')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_gagnants').setLabel('Nombre de gagnants').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(3).setPlaceholder('Ex: 1').setValue('1')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_heure').setLabel('Heure de fin (format 00:00, fuseau Paris)').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(5).setPlaceholder('Ex: 21:00')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_description').setLabel('Description (optionnel)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500).setPlaceholder('Ex: Un giveaway spécial pour les membres actifs !')
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('gw_conditions').setLabel('Conditions (optionnel)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(300).setPlaceholder('Ex: Être membre depuis +30 jours')
+          ),
+        );
+      }
+
+      return interaction.showModal(modal);
+  }
+
   // ── Giveaway: soumission modal création ──
   if (interaction.isModalSubmit() && interaction.customId.startsWith('giveway_create_modal_')) {
     const raw = interaction.customId.replace('giveway_create_modal_', '');
@@ -1871,76 +1942,14 @@ client.on('interactionCreate', async interaction => runVoteRewardBatch(async () 
       const pingEveryone = parts[1] || '0';
       const selectedItemId = interaction.values[0];
 
-      // Étape 2 : sélection de la quantité
-      const qtys = [1, 2, 3, 5, 10, 20, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
-      const qtySelect = new StringSelectMenuBuilder()
-        .setCustomId(`giveaway_qty_select_${channelId}|${pingEveryone}|${selectedItemId}`)
-        .setPlaceholder('🔢 Choisir la quantité du lot...')
-        .addOptions(qtys.map(q => ({
-          label: `× ${q.toLocaleString('fr-FR')}`,
-          value: String(q),
-        })));
-
-      const row = new ActionRowBuilder().addComponents(qtySelect);
-      return interaction.update({
-        content: '## 🎉 Créer un Giveaway\n**Étape 2/3 — Quelle est la quantité du lot ?**',
-        components: [row],
-      });
-    }
-
-    // Étape 3 : quantité sélectionnée → afficher le modal
-    if (interaction.customId.startsWith('giveaway_qty_select_')) {
-      const parts = interaction.customId.replace('giveaway_qty_select_', '').split('|');
-      const channelId = parts[0];
-      const pingEveryone = parts[1] || '0';
-      const selectedItemId = parts[2] || '__libre__';
-      const selectedQty = interaction.values[0];
-
-      const modal = new ModalBuilder()
-        .setCustomId(`giveway_create_modal_${channelId}|${pingEveryone}|${selectedItemId}|${selectedQty}`)
-        .setTitle('🎉 Créer un Giveaway');
-
-      if (selectedItemId === '__libre__') {
-        // Item libre : Titre / Nom du lot / Nb gagnants / Heure / Description
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_titre').setLabel('Titre du giveaway').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(100).setPlaceholder('Ex: Giveaway Pack Légendaire')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_gain').setLabel('Nom du lot').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(120).setPlaceholder('Ex: Pack Légendaire')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_gagnants').setLabel('Nombre de gagnants').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(3).setPlaceholder('Ex: 1').setValue('1')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_heure').setLabel('Heure de fin (format 00:00, fuseau Paris)').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(5).setPlaceholder('Ex: 21:00')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_description').setLabel('Description (optionnel)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500).setPlaceholder('Ex: Un giveaway spécial pour les membres actifs !')
-          ),
-        );
-      } else {
-        // Item inventaire : Titre / Nb gagnants / Heure / Description / Conditions
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_titre').setLabel('Titre du giveaway').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(100).setPlaceholder('Ex: Giveaway Pack Légendaire')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_gagnants').setLabel('Nombre de gagnants').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(3).setPlaceholder('Ex: 1').setValue('1')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_heure').setLabel('Heure de fin (format 00:00, fuseau Paris)').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(5).setPlaceholder('Ex: 21:00')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_description').setLabel('Description (optionnel)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500).setPlaceholder('Ex: Un giveaway spécial pour les membres actifs !')
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('gw_conditions').setLabel('Conditions (optionnel)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(300).setPlaceholder('Ex: Être membre depuis +30 jours')
-          ),
-        );
-      }
-
-      return interaction.showModal(modal);
+      // Étape 2 : quantité libre (showModal doit être la première réponse)
+      const qtyModal = new ModalBuilder()
+        .setCustomId(`giveaway_qty_modal_${channelId}|${pingEveryone}|${selectedItemId}`)
+        .setTitle('🔢 Quantité du lot')
+        .addComponents(new ActionRowBuilder().addComponents(
+          new TextInputBuilder().setCustomId('gw_quantite').setLabel('Quantité').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(15).setPlaceholder('Ex: 15000')
+        ));
+      return interaction.showModal(qtyModal);
     }
 
     if (interaction.customId === 'dino_letter_select') {
